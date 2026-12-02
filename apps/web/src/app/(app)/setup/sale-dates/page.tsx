@@ -27,9 +27,9 @@ import {
 import { formatDateTime, longDate, type ReceivingSaleDate } from "@tobacco/shared";
 import { saleDateFormSchema, type SaleDateForm } from "@tobacco/validation";
 import { PermissionButton, useGuard } from "@/lib/permissions";
-import { useAction, useDb, useDbQuery } from "@/mock/hooks";
+import { useDb, useDbQuery } from "@/mock/hooks";
 import { userName } from "@/mock/ctx";
-import { createSaleDate, setFloorScanning, setSaleDateActive } from "@/mock/domain/daily-setup";
+import { useCreateSaleDate, useSetFloorScanning, useSetSaleDateActive } from "@/erp/hooks/setup";
 
 type Row = ReceivingSaleDate & { createdByName: string; expired: boolean };
 
@@ -41,8 +41,8 @@ export default function SaleDatesPage() {
       .map((d) => ({ ...d, createdByName: userName(db, d.createdBy), expired: d.isActive && d.date < db.settings.demoToday }))
       .sort((a, b) => b.date.localeCompare(a.date)),
   );
-  const activate = useAction(setSaleDateActive, { success: (_, i) => (i.isActive ? "Sale date activated — the previous date was deactivated" : "Sale date deactivated") });
-  const scanning = useAction(setFloorScanning, { success: (_, i) => (i.enabled ? "Floor summary scanning turned on" : "Floor summary scanning turned off") });
+  const activate = useSetSaleDateActive( { success: (_, i) => (i.isActive ? "Sale date activated — the previous date was deactivated" : "Sale date deactivated") });
+  const scanning = useSetFloorScanning( { success: (_, i) => (i.enabled ? "Floor summary scanning turned on" : "Floor summary scanning turned off") });
   const canActivate = useGuard("sale-day.activate");
   const canToggleScan = useGuard("floor-summary.toggle-scanning");
 
@@ -120,7 +120,7 @@ export default function SaleDatesPage() {
 }
 
 function SaleDateDialog({ open, onOpenChange, today }: { open: boolean; onOpenChange: (o: boolean) => void; today: string }) {
-  const { run, isPending } = useAction(createSaleDate, { success: (r) => `Sale date ${r.date} created${r.isActive ? " and activated" : ""}`, silent: true });
+  const { run, isPending } = useCreateSaleDate( { success: (r) => `Sale date ${r.date} created${r.isActive ? " and activated" : ""}`, silent: true });
   const [error, setError] = useState<string | null>(null);
   const form = useForm<SaleDateForm>({
     resolver: zodResolver(saleDateFormSchema),

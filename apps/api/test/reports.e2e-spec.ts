@@ -390,7 +390,7 @@ describeDb("reports (real HTTP + real database)", () => {
   // ── Exports ────────────────────────────────────────────────────────────────
   describe("exports", () => {
     it("CSV: raw values, a totals row, only the filtered rows, and an audit entry", async () => {
-      const res = await download(admin, "purchase-register", { format: "csv", from: "2026-05-01", to: "2026-05-31" }).expect(200);
+      const res = await download(admin, "purchase-register", { format: "csv", plain: 1, from: "2026-05-01", to: "2026-05-31" }).expect(200);
       expect(res.headers["content-type"]).toContain("text/csv");
       expect(res.headers["content-disposition"]).toBe('attachment; filename="purchase-register_2026-05-01_to_2026-05-31.csv"');
       const text = (res.body as Buffer).toString("utf8");
@@ -403,6 +403,17 @@ describeDb("reports (real HTTP + real database)", () => {
       const audit = await h.prisma.auditLog.findFirst({ where: { action: "report.exported", entityRef: "purchase-register" }, orderBy: { occurredAt: "desc" } });
       expect(audit).toMatchObject({ principalName: "Moroz Administrator", buyerOrganisationId: s.mz.orgId });
       expect(audit?.next).toMatchObject({ format: "csv", rows: 1 });
+    });
+
+    it("CSV for people carries the company letterhead above the table; plain=1 is the bare table", async () => {
+      const text = ((await download(admin, "purchase-register", { format: "csv", from: "2026-05-01", to: "2026-05-31" }).expect(200)).body as Buffer).toString("utf8").slice(1);
+      const lines = text.trimEnd().split("\r\n");
+      expect(lines[0]).toBe("MOROZ TOBACCO");
+      expect(text).toContain("Purchase Register");
+      expect(text).toMatch(/Generated .* by Moroz Administrator/);
+      const bare = ((await download(admin, "purchase-register", { format: "csv", plain: 1, from: "2026-05-01", to: "2026-05-31" }).expect(200)).body as Buffer).toString("utf8").slice(1);
+      expect(bare.trimEnd().split("\r\n")).toHaveLength(3);
+      expect(lines.length).toBeGreaterThan(3);
     });
 
     it("Excel: a Summary sheet with the filters and key figures, and typed data", async () => {
@@ -432,14 +443,17 @@ describeDb("reports (real HTTP + real database)", () => {
         })),
       });
       expect((await report("inventory-position", { pageSize: 100 }, kt)).rows).toHaveLength(100); // a screen page is capped…
-      const csv = await download(kt, "inventory-position", { format: "csv" }).expect(200);
+      const csv = await download(kt, "inventory-position", { format: "csv", plain: 1 }).expect(200);
       const lines = (csv.body as Buffer).toString("utf8").slice(1).trimEnd().split("\r\n");
       expect(lines).toHaveLength(1 + 130 + 1); // …the export is not
 
       const xlsx = await download(kt, "inventory-position", { format: "xlsx" }).expect(200);
       const wb = new ExcelJS.Workbook();
       await wb.xlsx.load(xlsx.body as Buffer as unknown as ArrayBuffer);
-      expect(wb.getWorksheet("Inventory Position")!.rowCount).toBe(1 + 130 + 1);
+      const data = wb.getWorksheet("Inventory Position")!;
+      let headerRow = 0;
+      data.eachRow((r, n) => { if (!headerRow && r.getCell(1).value === "Barcode") headerRow = n; });
+      expect(data.rowCount - headerRow + 1).toBe(1 + 130 + 1); // the letterhead sits above the header row
 
       const pdf = await download(kt, "inventory-position", { format: "pdf" }).expect(200);
       const doc = await PDFDocument.load(pdf.body as Buffer);

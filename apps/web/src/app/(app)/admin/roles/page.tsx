@@ -20,8 +20,9 @@ import { PermissionMatrix } from "@/components/admin/permission-matrix";
 import { RoleDialog } from "@/components/admin/role-dialog";
 import { RequirePermission } from "@/components/page-guard";
 import { PermissionButton } from "@/lib/permissions";
-import { useAction, useDbQuery } from "@/mock/hooks";
-import { deleteRole, isCustomRole } from "@/mock/domain/admin";
+import { useDbQuery } from "@/mock/hooks";
+import { useDeleteRole } from "@/erp/hooks/admin";
+import { isCustomRole } from "@/mock/domain/admin";
 
 type Row = RoleDef & { userCount: number };
 
@@ -33,7 +34,7 @@ export default function RolesAdminPage() {
   const [cloneFrom, setCloneFrom] = useState<RoleDef | undefined>();
   const [open, setOpen] = useState(false);
   const [del, setDel] = useState<Row | null>(null);
-  const { run, isPending } = useAction(deleteRole, { success: "Role deleted" });
+  const { run, isPending } = useDeleteRole({ success: "Role deleted" });
 
   const openNew = (opts: { role?: RoleDef; clone?: RoleDef } = {}) => {
     setEditing(opts.role);

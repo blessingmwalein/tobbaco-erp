@@ -15,6 +15,8 @@ const toOrgDto = (o: BuyerOrganisation & { _count?: { users: number } }): BuyerO
   code: o.code,
   name: o.name,
   registrationNo: o.registrationNo,
+  taxNo: o.taxNo,
+  hasLogo: o.logoDocumentId !== null,
   address: o.address,
   contactPerson: o.contactPerson,
   phone: o.phone,
@@ -187,7 +189,7 @@ export class BuyerAdminService {
   }
 }
 
-const pickProfile = (o: BuyerOrganisation) => ({ name: o.name, registrationNo: o.registrationNo, address: o.address, contactPerson: o.contactPerson, phone: o.phone, email: o.email });
+const pickProfile = (o: BuyerOrganisation) => ({ name: o.name, registrationNo: o.registrationNo, taxNo: o.taxNo, address: o.address, contactPerson: o.contactPerson, phone: o.phone, email: o.email });
 const pickUser = (u: BuyerUser) => ({ name: u.name, roles: u.roles, active: u.active });
 
 /** Unique-constraint violations become a friendly 409 (the global filter would also map them, with a generic message). */

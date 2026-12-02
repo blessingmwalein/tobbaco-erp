@@ -13,9 +13,11 @@ const WARNING = new Set([
   "PARTIAL", "PARTIALLY_DISPATCHED", "PARTIALLY_RECEIVED", "AWAITING_SHIPMENTS", "AWAITING_RECEIPT", "OUTSTANDING",
   "STAGED", "PARSED", "EXPECTED", "DISPATCHED", "NOT_STARTED", "PENDING",
 ]);
+// A shipment still being loaded by the dispatch clerk: informational (blue), neither in progress nor a problem.
+const PRIMARY = new Set(["DRAFT"]);
 const DANGER = new Set([
   "MISSING", "UNEXPECTED", "CANCELLED", "INVALID", "INVALID_BARCODE", "WRONG_BUYER", "WRONG_PURCHASE", "DUPLICATE_SCAN",
-  "EXCEPTION", "REJECTED", "FAILED", "INACTIVE", "SUPERSEDED", "VARIANCE",
+  "EXCEPTION", "REJECTED", "FAILED", "INACTIVE", "SUPERSEDED", "VARIANCE", "WRITTEN_OFF",
 ]);
 
 export function statusTone(status: string | null | undefined): StatusTone {
@@ -24,6 +26,7 @@ export function statusTone(status: string | null | undefined): StatusTone {
   if (SUCCESS.has(key)) return "success";
   if (WARNING.has(key)) return "warning";
   if (DANGER.has(key)) return "danger";
+  if (PRIMARY.has(key)) return "primary";
   return "neutral";
 }
 

@@ -12,11 +12,25 @@ export interface ExportSection {
   totals?: ReportRow | null;
 }
 
+/** The company's letterhead: printed at the top of every export. Only the name is required; empty parts are left out. */
+export interface Letterhead {
+  name: string;
+  address?: string | null;
+  phone?: string | null;
+  email?: string | null;
+  taxNo?: string | null;
+  registrationNo?: string | null;
+  /** PNG or JPEG bytes, already checked when it was uploaded. Missing or unreadable: the letterhead is text only. */
+  logo?: { data: Buffer; format: "png" | "jpg" } | null;
+}
+
 /** Everything an exporter needs: the same data model feeds the PDF, the Excel workbook and the CSV. */
 export interface ExportDocument {
   title: string;
   subtitle?: string;
   company: string;
+  /** The full letterhead; without it the exports show `company` alone. */
+  letterhead?: Letterhead;
   generatedAt: Date;
   generatedBy: string;
   filters: ReportAppliedFilter[];

@@ -4,14 +4,14 @@ import { Fragment } from "react";
 import { Lock } from "lucide-react";
 import { Badge, Checkbox, Tooltip, cn } from "@tobacco/ui";
 import { PERMISSION_GROUPS, PERMISSION_LABELS, type Permission, type RoleDef } from "@tobacco/shared";
-import { useAction } from "@/mock/hooks";
-import { isCustomRole, saveRole } from "@/mock/domain/admin";
+import { useSaveRole } from "@/erp/hooks/admin";
+import { isCustomRole } from "@/mock/domain/admin";
 import { useGuard } from "@/lib/permissions";
 
 /** Roles × permissions grid. Custom roles are checkable inline (audited); system roles are read-only here. */
 export function PermissionMatrix({ roles }: { roles: RoleDef[] }) {
   const { allowed } = useGuard("admin.roles");
-  const { run } = useAction(saveRole, { latency: 0, success: (r) => `${r.name} updated` });
+  const { run } = useSaveRole({ latency: 0, success: (r) => `${r.name} updated` });
 
   const toggle = (role: RoleDef, p: Permission, on: boolean) => {
     const next = on ? [...role.permissions, p] : role.permissions.filter((x) => x !== p);

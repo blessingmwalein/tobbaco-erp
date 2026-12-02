@@ -16,6 +16,7 @@
     "prisma:migrate:deploy": "prisma migrate deploy",
     "prisma:studio": "prisma studio",
     "db:seed": "tsx --env-file-if-exists=.env prisma/seed.ts",
+    "erp:bootstrap": "tsx --env-file-if-exists=.env scripts/erp-bootstrap.ts",
     "local:setup": "prisma migrate deploy && pnpm db:seed && pnpm samples",
     "e2e:reset": "tsx --env-file-if-exists=.env scripts/e2e-reset.ts",
     "e2e:scenario": "tsx --env-file-if-exists=.env scripts/e2e-scenario.ts",

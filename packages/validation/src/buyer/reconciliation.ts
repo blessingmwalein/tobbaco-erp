@@ -17,11 +17,11 @@ export const reconciliationCloseSchema = z.object({
 });
 export type ReconciliationCloseInput = z.infer<typeof reconciliationCloseSchema>;
 
-/** Allocate all received-and-reconciled bales for a closed purchase to a warehouse/bay/row sequence. */
+/** Arrange all received-and-reconciled bales of a closed purchase on the decks of a warehouse, by grade (a bay or a starting deck narrows the decks used). */
 export const reconciliationAllocateSchema = z.object({
   warehouseId: uuidSchema,
-  bayId: uuidSchema,
-  startingRowId: uuidSchema,
+  bayId: uuidSchema.optional(),
+  startingRowId: uuidSchema.optional(),
 });
 export type ReconciliationAllocateInput = z.infer<typeof reconciliationAllocateSchema>;
 

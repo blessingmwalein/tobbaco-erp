@@ -28,6 +28,19 @@ const row = (i: number, over: ReportRow = {}): ReportRow => ({
   ...over,
 });
 
+/** The row the table's header is on: the letterhead sits above it. */
+const headerRowOf = (sheet: ExcelJS.Worksheet, firstHeader = "Barcode"): number => {
+  let found = 0;
+  sheet.eachRow((r, n) => {
+    if (!found && r.getCell(1).value === firstHeader) found = n;
+  });
+  return found;
+};
+
+/** A real 1x1 PNG, so the logo code paths run against bytes the PDF and Excel libraries accept. */
+const PNG_1x1 = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
+const LETTERHEAD = { name: "MOROZ TOBACCO", address: "12 Samora Machel Ave,\nHarare", phone: "+263 77 000 0001", email: "office@moroz.test", taxNo: "10012345", registrationNo: "REG-77" };
+
 const doc = (rows: ReportRow[], extra: Partial<ExportDocument> = {}): ExportDocument => ({
   title: "Inventory Position",
   subtitle: "One row per bale",
@@ -69,6 +82,34 @@ describe("CSV", () => {
     expect(lines[3]).toBe("Total,,2,112.0,302.40,,,,"); // first column carries the label
   });
 
+  it("is the bare table by default, so a program can read it", () => {
+    const lines = buildCsvReport(doc([row(1)], { letterhead: LETTERHEAD })).toString("utf8").slice(1).split("\r\n");
+    expect(lines[0]).toBe("Barcode,Grade,Bales,Mass (kg),Value (US$),Variance,Sale date,Received,Status");
+  });
+
+  it("with the preamble puts the letterhead, title, filters and who/when above the header row", () => {
+    const lines = buildCsvReport(doc([row(1)], { letterhead: LETTERHEAD }), { preamble: true }).toString("utf8").slice(1).split("\r\n");
+    expect(lines.slice(0, 8)).toEqual([
+      "MOROZ TOBACCO",
+      '"12 Samora Machel Ave, Harare"',
+      "Tel +263 77 000 0001  ·  office@moroz.test",
+      "Tax No 10012345  ·  Reg No REG-77",
+      "",
+      "Inventory Position",
+      "Filters: Received: 1 Nov 2026 – 17 Nov 2026",
+      "Generated 17 Nov 2026 12:00 (Harare time) by Moroz Administrator",
+    ]);
+    expect(lines[8]).toBe("");
+    expect(lines[9]).toBe("Barcode,Grade,Bales,Mass (kg),Value (US$),Variance,Sale date,Received,Status");
+  });
+
+  it("falls back to the company name when there is no letterhead, and neutralises a heading a spreadsheet would run", () => {
+    const plain = buildCsvReport(doc([row(1)]), { preamble: true }).toString("utf8").slice(1).split("\r\n");
+    expect(plain[0]).toBe("MOROZ TOBACCO");
+    const evil = buildCsvReport(doc([row(1)], { letterhead: { name: "=HYPERLINK(\"http://evil\")" } }), { preamble: true }).toString("utf8").slice(1).split("\r\n");
+    expect(evil[0].startsWith("\"'=HYPERLINK") || evil[0].startsWith("'=HYPERLINK")).toBe(true);
+  });
+
   it("quotes commas, quotes and newlines, and always quotes values with edge spaces (barcodes can end in a blank)", () => {
     expect(csvEscape('a,"b"')).toBe('"a,""b"""');
     expect(csvEscape("line1\nline2")).toBe('"line1\nline2"');
@@ -100,8 +141,10 @@ describe("Excel", () => {
     expect(summaryText).toContain("Mass variance covers weighed bales only.");
 
     const sheet = wb.getWorksheet("Inventory Position")!;
-    expect(sheet.getRow(1).values).toEqual([undefined, "Barcode", "Grade", "Bales", "Mass (kg)", "Value (US$)", "Variance", "Sale date", "Received", "Status"]);
-    const r2 = sheet.getRow(3);
+    const h = headerRowOf(sheet);
+    expect(h).toBeGreaterThan(1); // the letterhead is above the table
+    expect(sheet.getRow(h).values).toEqual([undefined, "Barcode", "Grade", "Bales", "Mass (kg)", "Value (US$)", "Variance", "Sale date", "Received", "Status"]);
+    const r2 = sheet.getRow(h + 2);
     expect(r2.getCell(3).value).toBe(1); // number, not text
     expect(r2.getCell(4).value).toBe(112);
     expect(r2.getCell(4).numFmt).toBe("#,##0.0");
@@ -111,16 +154,43 @@ describe("Excel", () => {
     expect((r2.getCell(7).value as Date).toISOString().slice(0, 10)).toBe("2026-05-22");
     expect((r2.getCell(8).value as Date).toISOString()).toBe("2026-11-18T00:30:00.000Z"); // Harare wall-clock stored as-is
     expect(r2.getCell(9).value).toBe("Missing");
-    expect(sheet.getRow(4).getCell(1).value).toBe("Total");
-    expect(sheet.getRow(4).getCell(3).value).toBe(2);
-    expect(sheet.views[0]).toMatchObject({ state: "frozen", ySplit: 1 });
+    expect(sheet.getRow(h + 3).getCell(1).value).toBe("Total");
+    expect(sheet.getRow(h + 3).getCell(3).value).toBe(2);
+    expect(sheet.views[0]).toMatchObject({ state: "frozen", ySplit: h });
     expect(sheet.autoFilter).toBeTruthy();
   });
 
   it("keeps a trailing-space barcode intact", async () => {
     const wb = new ExcelJS.Workbook();
     await wb.xlsx.load((await buildXlsxReport(doc([row(1, { barcode: "111089477 " })]))) as unknown as ArrayBuffer);
-    expect(wb.getWorksheet("Inventory Position")!.getRow(2).getCell(1).value).toBe("111089477 ");
+    const sheet = wb.getWorksheet("Inventory Position")!;
+    expect(sheet.getRow(headerRowOf(sheet) + 1).getCell(1).value).toBe("111089477 ");
+  });
+
+  it("puts the letterhead above the table on the data sheet and the summary, and filters from the header row", async () => {
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load((await buildXlsxReport(doc([row(1)], { letterhead: LETTERHEAD }))) as unknown as ArrayBuffer);
+    for (const name of ["Summary", "Inventory Position"]) {
+      const text = wb.getWorksheet(name)!.getSheetValues().flat().filter((v) => typeof v === "string").join("|");
+      expect(text).toContain("MOROZ TOBACCO");
+      expect(text).toContain("12 Samora Machel Ave, Harare");
+      expect(text).toContain("Tax No 10012345");
+      expect(text).toContain("Reg No REG-77");
+      expect(text).toContain("Moroz Administrator");
+    }
+    const sheet = wb.getWorksheet("Inventory Position")!;
+    const h = headerRowOf(sheet);
+    expect(sheet.autoFilter).toBe(`A${h}:I${h}`); // the filter starts on the header row, not on the letterhead
+    expect(sheet.pageSetup.printTitlesRow).toBe(`${h}:${h}`);
+  });
+
+  it("places the logo on the sheets, and a logo Excel cannot take just leaves the text letterhead", async () => {
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load((await buildXlsxReport(doc([row(1)], { letterhead: { ...LETTERHEAD, logo: { data: PNG_1x1, format: "png" } } }))) as unknown as ArrayBuffer);
+    expect(wb.getWorksheet("Inventory Position")!.getImages().length).toBe(1);
+    const broken = new ExcelJS.Workbook();
+    await broken.xlsx.load((await buildXlsxReport(doc([row(1)], { letterhead: { ...LETTERHEAD, logo: { data: Buffer.from("not an image"), format: "jpg" } } }))) as unknown as ArrayBuffer);
+    expect(broken.worksheets).toHaveLength(2);
   });
 
   it("gives several tables their own valid, unique sheet names", async () => {
@@ -158,6 +228,30 @@ describe("PDF", () => {
     expect(pdfSafe("naïve – “quoted”")).toBe("naïve – “quoted”"); // WinAnsi characters survive
   });
 
+  it("prints the letterhead and a logo, and a logo that cannot be read never stops the report", async () => {
+    const withLogo = await PDFDocument.load(await buildPdfReport(doc([row(1)], { letterhead: { ...LETTERHEAD, logo: { data: PNG_1x1, format: "png" } } })));
+    expect(withLogo.getPageCount()).toBe(1);
+    const broken = await PDFDocument.load(await buildPdfReport(doc([row(1)], { letterhead: { ...LETTERHEAD, logo: { data: Buffer.from("not an image"), format: "png" } } })));
+    expect(broken.getPageCount()).toBe(1);
+    const jpg = await PDFDocument.load(await buildPdfReport(doc([row(1)], { letterhead: { ...LETTERHEAD, logo: { data: Buffer.from([0xff, 0xd8, 0xff, 0x00]), format: "jpg" } } })));
+    expect(jpg.getPageCount()).toBe(1);
+  });
+
+  it("wraps long text cells onto more lines instead of cutting them, so the same rows need more pages", async () => {
+    const short = Array.from({ length: 40 }, (_, i) => row(i + 1, { grade: "short note" }));
+    const long = Array.from({ length: 40 }, (_, i) => row(i + 1, { grade: "fell off the truck at the weighbridge and was not seen again by anyone at the warehouse gate that evening" }));
+    const a = (await PDFDocument.load(await buildPdfReport(doc(short)))).getPageCount();
+    const b = (await PDFDocument.load(await buildPdfReport(doc(long)))).getPageCount();
+    expect(b).toBeGreaterThan(a);
+  });
+
+  it("lays out a wide table with long headers without throwing", async () => {
+    const wide: ReportColumnDto[] = Array.from({ length: 18 }, (_, i) => ({ key: `c${i}`, header: `Written off (approved) column number ${i}`, format: i % 3 === 0 ? ("text" as const) : ("int" as const) }));
+    const r: ReportRow = Object.fromEntries(wide.map((c, i) => [c.key, i % 3 === 0 ? "some text" : i]));
+    const bytes = await buildPdfReport(doc([], { sections: [{ columns: wide, rows: [r, r, r] }] }));
+    expect((await PDFDocument.load(bytes)).getPageCount()).toBe(1);
+  });
+
   it("renders an empty table and a document with no tiles or filters", async () => {
     const bytes = await buildPdfReport(doc([], { tiles: [], filters: [], sections: [{ columns, rows: [] }] }));
     expect((await PDFDocument.load(bytes)).getPageCount()).toBe(1);
@@ -171,5 +265,9 @@ describe("buildExport", () => {
     expect(pdf).toMatchObject({ filename: "inventory-position_2026-11-01_to_2026-11-17.pdf", mimeType: "application/pdf" });
     expect((await buildExport(d, "xlsx", "x")).mimeType).toContain("spreadsheetml");
     expect((await buildExport(d, "csv", "../../etc/passwd")).filename).toBe("etc-passwd.csv");
+    const withHead = (await buildExport(doc([row(1)], { letterhead: LETTERHEAD }), "csv", "x", { csvPreamble: true })).data.toString("utf8");
+    expect(withHead).toContain("Tax No 10012345");
+    const bare = (await buildExport(doc([row(1)], { letterhead: LETTERHEAD }), "csv", "x")).data.toString("utf8");
+    expect(bare).not.toContain("Tax No");
   });
 });

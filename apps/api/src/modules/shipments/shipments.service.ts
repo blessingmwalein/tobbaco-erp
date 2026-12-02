@@ -5,8 +5,11 @@ import type { RequestMeta } from "../../common/decorators";
 import type { BuyerPrincipal } from "../../common/principal";
 import { PrismaService } from "../../database/prisma.service";
 import { AuditService } from "../audit/audit.service";
+import { LedgerService, makeLedgerCtx } from "../ledger/ledger.service";
+import type { ShipmentsInTransitDto } from "@tobacco/shared";
+import { buildInTransit } from "./shipments.in-transit";
 import { parseShipmentJson, type DispatchManifestIssue, type ShipmentJson } from "./shipments.parser";
-import type { BuyerShipmentArrivalInput, BuyerShipmentImportInput } from "@tobacco/validation";
+import { purchaseStatusAfterDispatch, type BuyerShipmentArrivalInput, type BuyerShipmentImportInput } from "@tobacco/validation";
 
 type ManifestRow = { rowNumber: number; barcode: string; massKg: string };
 type StoredIssue = DispatchManifestIssue & { severity: "ERROR" };
@@ -31,7 +34,11 @@ interface StagedMetadata extends Record<string, unknown> {
 
 @Injectable()
 export class ShipmentsService {
-  constructor(@Inject(PrismaService) private readonly prisma: PrismaService, @Inject(AuditService) private readonly audit: AuditService) {}
+  constructor(
+    @Inject(PrismaService) private readonly prisma: PrismaService,
+    @Inject(AuditService) private readonly audit: AuditService,
+    @Inject(LedgerService) private readonly ledger: LedgerService,
+  ) {}
 
   async list(actor: BuyerPrincipal, query: { status?: string; search?: string; purchaseId?: string }) {
     const db = this.prisma.forOrganisation(actor.organisationId);
@@ -44,6 +51,30 @@ export class ShipmentsService {
       include: { purchase: { select: { id: true, reference: true, totalBales: true, totalMassKg: true, receivingStatus: true } }, destinationWarehouse: { select: { id: true, code: true, name: true } }, _count: { select: { bales: true, sessions: true } } },
       orderBy: { dispatchDate: "desc" },
     });
+  }
+
+  /** Trucks on the road right now, with the summary tiles of the In Transit screen. */
+  async inTransit(actor: BuyerPrincipal): Promise<ShipmentsInTransitDto> {
+    const rows = await this.prisma.forOrganisation(actor.organisationId).buyerShipment.findMany({
+      where: { status: "IN_TRANSIT" },
+      select: {
+        id: true,
+        reference: true,
+        truckRegistration: true,
+        driverName: true,
+        driverPhone: true,
+        transporter: true,
+        dispatchLocation: true,
+        expectedBales: true,
+        expectedMassKg: true,
+        dispatchedAt: true,
+        dispatchDate: true,
+        expectedArrivalAt: true,
+        purchase: { select: { id: true, reference: true } },
+        destinationWarehouse: { select: { id: true, code: true, name: true } },
+      },
+    });
+    return buildInTransit(rows, new Date());
   }
 
   async get(actor: BuyerPrincipal, id: string) {
@@ -259,9 +290,13 @@ export class ShipmentsService {
         },
         include: { bales: true },
       });
-      await tx.bale.updateMany({ where: { id: { in: bales.map((bale) => bale.id) } }, data: { status: "DISPATCHED" } });
-      const dispatchedCount = await tx.buyerShipmentBale.count({ where: { shipment: { purchaseId: purchase.id } } });
-      await tx.purchase.update({ where: { id: purchase.id }, data: { receivingStatus: dispatchedCount < purchase.totalBales ? "PARTIALLY_DISPATCHED" : "IN_PROGRESS" } });
+      // Through the ledger: the status change gets its DISPATCHED event, so the stored status equals the one derived from the events.
+      const ledgerCtx = makeLedgerCtx(tx, actor);
+      for (const bale of bales) await this.ledger.markInTransit(ledgerCtx, bale, { shipment: { type: "SHIPMENT", id: shipment.id, label: shipment.reference }, truckRegistration: shipment.truckRegistration, destinationLabel: warehouse.name });
+      // Only DISPATCHED shipments count: a draft being loaded only reserves its bales.
+      const dispatchedCount = await tx.buyerShipmentBale.count({ where: { shipment: { purchaseId: purchase.id, status: { notIn: ["DRAFT", "CANCELLED"] } } } });
+      const nextStatus = purchaseStatusAfterDispatch(purchase.receivingStatus, dispatchedCount, purchase.totalBales);
+      if (nextStatus !== purchase.receivingStatus) await tx.purchase.update({ where: { id: purchase.id }, data: { receivingStatus: nextStatus as typeof purchase.receivingStatus } });
       // The purchase-level reconciliation is now in progress (shipments are being delivered).
       await tx.purchaseReconciliation.updateMany({ where: { purchaseId: purchase.id, status: "AWAITING_SHIPMENTS" }, data: { status: "IN_PROGRESS" } });
       await tx.buyerShipmentImport.update({ where: { id }, data: { status: "COMPLETED", shipmentId: shipment.id, confirmedAt: new Date() } });

@@ -11,6 +11,7 @@
     "test": "vitest run",
     "e2e": "playwright test --project=chromium",
     "e2e:buyer": "playwright test --project=buyer",
+    "e2e:erp-api": "playwright test --project=erp-api",
     "screens": "playwright test --project=screens"
   },
   "dependencies": {

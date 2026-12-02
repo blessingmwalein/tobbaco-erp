@@ -20,8 +20,8 @@ import {
 } from "@tobacco/ui";
 import type { Buyer } from "@tobacco/shared";
 import { upperCode } from "@tobacco/validation";
-import { useAction, useDb } from "@/mock/hooks";
-import { saveBuyer } from "@/mock/domain/timb";
+import { useDb } from "@/mock/hooks";
+import { useSaveBuyer } from "@/erp/hooks/registers";
 
 const schema = z.object({
   code: z.string().trim().regex(/^[A-Za-z0-9]{1,8}$/, "Buyer code must be 1–8 letters or digits"),
@@ -47,7 +47,7 @@ export function BuyerDialog({ open, onOpenChange, buyer }: { open: boolean; onOp
 function BuyerForm({ buyer, onDone, onCancel }: { buyer?: Buyer; onDone: () => void; onCancel: () => void }) {
   const warehouses = useDb((db) => db.warehouses.filter((w) => w.active));
   const [error, setError] = useState<string | null>(null);
-  const { run, isPending } = useAction(saveBuyer, { silent: true, success: (b) => `Buyer ${b.code} saved` });
+  const { run, isPending } = useSaveBuyer( { silent: true, success: (b) => `Buyer ${b.code} saved` });
   const form = useForm<Form>({
     resolver: zodResolver(schema),
     defaultValues: {

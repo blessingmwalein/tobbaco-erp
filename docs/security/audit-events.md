@@ -52,3 +52,10 @@ Reason required: **R** = mandatory reason, **A** = may require approval (configu
 `audit.view` for SA and Supervisor; reports "User activity" read from this log. Retain at least the season plus regulatory period (to be decided). Redact secrets; never log credentials or full bank account numbers (mask).
 
 Sources: brief Part 11; Manuals 03, 04, 05, 06, 07, 08, 09.
+
+## As built (2026-11-25) - internal ERP
+
+- Admin actions are audited inside the same transaction as the change: user.create/update/deactivate/reactivate, user.activation-link / user.reset-link (the link itself is never stored or logged), role.create/update/delete, settings.update/reset, season.create/activate, selling-point.*, bale-location.*, warehouse.*, timb-grade.*, plus auth.login, auth.login.failed, auth.logout, auth.account.activated, auth.password_reset.*.
+- Reference-data actions keep entity-specific names (not the looser reference-data.create/update above); entityType tells them apart.
+- Sensitive values are masked: the bank debit account appears as its last four characters only.
+- The ERP audit view (/api/v1/erp/audit, permission audit.view) lists staff activity; rows that belong to a buyer company are not shown there.

@@ -76,6 +76,12 @@ export class AuthService {
       throw INVALID_CREDENTIALS();
     }
     this.assertNotLocked(user.lockedUntil);
+    if (!user.passwordHash) {
+      // Invited but not activated yet: answer exactly like a wrong password (nobody can probe which emails have pending invitations).
+      await this.passwords.dummyVerify(password);
+      await this.audit.record(undefined, null, { action: "auth.login.failed", entityType: "StaffUser", entityId: user.id, entityRef: email, reason: "account not activated" }, meta);
+      throw INVALID_CREDENTIALS();
+    }
     const ok = await this.passwords.verify(user.passwordHash, password);
     if (!ok) {
       await this.registerFailure("STAFF", user.id, user.failedLogins);
@@ -171,7 +177,7 @@ export class AuthService {
         to: staff.email,
         subject: "Reset your ERP administrator password",
         kind: "password-reset",
-        text: `Use this link to choose a new password (valid for 1 hour):\n${this.env.APP_BASE_URL}/staff/reset-password?token=${raw}`,
+        text: `Use this link to choose a new password (valid for 1 hour):\n${this.env.APP_BASE_URL}/reset-password?token=${raw}`,
       });
     }
   }
@@ -186,7 +192,8 @@ export class AuthService {
   async activate(token: string, newPassword: string, meta: RequestMeta): Promise<void> {
     const record = await this.consumeToken(token, "ACCOUNT_ACTIVATION");
     await this.setPassword(record.principalType, record.principalId, newPassword);
-    await this.audit.record(undefined, null, { action: "auth.account.activated", entityType: "BuyerUser", entityId: record.principalId }, meta);
+    if (record.principalType === "STAFF") await this.prisma.staffUser.update({ where: { id: record.principalId }, data: { activatedAt: new Date() } });
+    await this.audit.record(undefined, null, { action: "auth.account.activated", entityType: record.principalType === "STAFF" ? "StaffUser" : "BuyerUser", entityId: record.principalId }, meta);
   }
 
   /** Called by the users module after an administrator creates (or re-invites) a buyer user. */
@@ -198,6 +205,50 @@ export class AuthService {
       kind: "account-activation",
       text: `Hello ${user.name},\n\nAn account has been created for you on the Buyer Portal for ${user.organisationName}.\nSet your password to activate it (link valid for 7 days):\n${this.env.APP_BASE_URL}/buyer/activate?token=${raw}`,
     });
+  }
+
+  /**
+   * Called by the ERP users module after an administrator creates (or re-invites) a staff user. Returns the one-time link so the
+   * administrator can hand it over even when no mail server is configured (SMTP is not implemented yet); the same link is also sent to the
+   * mailbox driver best-effort.
+   */
+  async issueStaffActivation(user: { id: string; email: string; name: string }): Promise<{ url: string; expiresAt: Date; emailed: boolean }> {
+    const raw = await this.createOneTimeToken("ACCOUNT_ACTIVATION", "STAFF", user.id, ACTIVATION_TTL_MS);
+    const url = `${this.env.APP_BASE_URL}/activate?token=${raw}`;
+    let emailed = false;
+    try {
+      await this.mail.send({
+        to: user.email,
+        subject: "Activate your ERP account",
+        kind: "account-activation",
+        text: `Hello ${user.name},
+
+An ERP account has been created for you.
+Set your password to activate it (link valid for 7 days):
+${url}`,
+      });
+      emailed = true;
+    } catch {
+      emailed = false; // no mail server configured — the administrator gives the link to the user
+    }
+    return { url, expiresAt: new Date(Date.now() + ACTIVATION_TTL_MS), emailed };
+  }
+
+  /** A one-time password-reset link for an ACTIVATED staff user, handed over by an administrator (no mail server needed). */
+  async issueStaffReset(user: { id: string; email: string; name: string }): Promise<{ url: string; expiresAt: Date; emailed: boolean }> {
+    const raw = await this.createOneTimeToken("PASSWORD_RESET", "STAFF", user.id, RESET_TTL_MS);
+    const url = `${this.env.APP_BASE_URL}/reset-password?token=${raw}`;
+    let emailed = false;
+    try {
+      await this.mail.send({ to: user.email, subject: "Reset your ERP password", kind: "password-reset", text: `Hello ${user.name},
+
+Use this link to choose a new password (valid for 1 hour):
+${url}` });
+      emailed = true;
+    } catch {
+      emailed = false;
+    }
+    return { url, expiresAt: new Date(Date.now() + RESET_TTL_MS), emailed };
   }
 
   async changePassword(principal: Principal, current: string, next: string, meta: RequestMeta): Promise<void> {

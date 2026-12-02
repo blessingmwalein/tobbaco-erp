@@ -21,8 +21,8 @@ import {
   UnverifiedBadge,
 } from "@tobacco/ui";
 import type { GrowerBankAccount } from "@tobacco/shared";
-import { useAction, useDb } from "@/mock/hooks";
-import { saveGrowerBankAccount } from "@/mock/domain/timb";
+import { useDb } from "@/mock/hooks";
+import { useSaveGrowerBankAccount } from "@/erp/hooks/registers";
 
 const schema = z.object({
   currency: z.string().min(1, "Currency is required"),
@@ -63,7 +63,7 @@ function BankForm({ growerNo, account, onDone, onCancel }: { growerNo: string; a
   const takenCurrencies = useDb((db) => db.growerBankAccounts.filter((a) => a.growerNo === growerNo && a.id !== account?.id).map((a) => a.currency));
   const [error, setError] = useState<string | null>(null);
   const currencies = ["USD", localCurrency].filter((c) => !takenCurrencies.includes(c) || c === account?.currency);
-  const { run, isPending } = useAction(saveGrowerBankAccount, {
+  const { run, isPending } = useSaveGrowerBankAccount( {
     silent: true,
     success: () => (account ? "Bank account updated" : "Bank account added"),
   });

@@ -15,7 +15,8 @@ test.describe("administration: roles, users and audit", () => {
     await page.locator('[id="role-batch.capture-price"]').click();
     await expect(page.getByTestId("role-perm-count")).toContainText("3 permissions selected");
     await page.getByTestId("save-role").click();
-    await page.getByTestId("roles-table").getByLabel("Rows per page").selectOption("25"); // 14 roles → past the first page of 10
+    await page.getByTestId("roles-table").getByLabel("Rows per page").click();
+    await page.getByRole("option", { name: "25", exact: true }).click(); // 14 roles → past the first page of 10
     await expect(page.getByTestId("roles-table")).toContainText("Batch Clerk");
 
     // ── a user with that role
@@ -26,7 +27,8 @@ test.describe("administration: roles, users and audit", () => {
     await page.getByLabel(/^Batch Clerk/).click();
     await expect(page.getByTestId("effective-count")).toContainText("3");
     await page.getByTestId("save-user").click();
-    await page.getByTestId("users-table").getByLabel("Rows per page").selectOption("25"); // 14 users → past the first page of 10
+    await page.getByTestId("users-table").getByLabel("Rows per page").click();
+    await page.getByRole("option", { name: "25", exact: true }).click(); // 14 users → past the first page of 10
     await expect(page.getByTestId("users-table")).toContainText("Batch Tester");
 
     // ── switch to the new user: sidebar shows only permitted areas, admin pages are blocked

@@ -43,10 +43,15 @@ export function parseShipmentJson(content: string): { rows: DispatchManifestRow[
   const issues: DispatchManifestIssue[] = [];
   const rows = document.bales.map((item, index) => {
     const rowNumber = index + 1;
-    const barcode = String(item.barcode ?? "").trim();
+    let barcode = String(item.barcode ?? "").trim();
     const massKg = String(item.mass ?? "").trim();
     if (!barcode) issues.push({ rowNumber, field: "barcode", message: "Barcode is required" });
-    else if (!checkBaleBarcode(barcode).valid) issues.push({ rowNumber, field: "barcode", message: "Barcode failed the Code 39 check character" });
+    else {
+      const checked = checkBaleBarcode(barcode);
+      if (!checked.valid) issues.push({ rowNumber, field: "barcode", message: "Barcode failed the Code 39 check character" });
+      // The check character can be a blank, which the trim above removed: use the canonical 10-character form so the bale is found.
+      else barcode = checked.barcode;
+    }
     if (!/^\d+(?:\.\d+)?$/.test(massKg) || Number(massKg) <= 0) issues.push({ rowNumber, field: "massKg", message: "Mass must be greater than zero" });
     return { rowNumber, barcode, massKg };
   });

@@ -1,8 +1,8 @@
 import { CanActivate, ExecutionContext, Inject, Injectable } from "@nestjs/common";
 import { Reflector } from "@nestjs/core";
-import type { BuyerPermission } from "@tobacco/shared";
+import type { BuyerPermission, Permission } from "@tobacco/shared";
 import { AppError } from "../../common/app-error";
-import { BUYER_PERMISSIONS_KEY, IS_PUBLIC_KEY, PRINCIPAL_TYPE_KEY } from "../../common/decorators";
+import { BUYER_PERMISSIONS_KEY, IS_PUBLIC_KEY, PRINCIPAL_TYPE_KEY, STAFF_PERMISSIONS_KEY } from "../../common/decorators";
 import type { AppRequest } from "../../common/principal";
 import { PrincipalService } from "./principal.service";
 import { TokenService } from "./token.service";
@@ -13,7 +13,7 @@ import { TokenService } from "./token.service";
  *  2. A valid access token is required.
  *  3. The principal is reloaded from the database (inactive user / inactive organisation ⇒ 401).
  *  4. The principal TYPE must match @StaffOnly / @BuyerOnly (a buyer token can never act as staff, and vice versa).
- *  5. Every permission named by @RequireBuyerPermission must be held.
+ *  5. Every permission named by @RequireBuyerPermission / @RequireStaffPermission must be held.
  * Endpoints without any of these decorators still require a signed-in principal (secure by default).
  */
 @Injectable()
@@ -53,6 +53,15 @@ export class AuthGuard implements CanActivate {
       const missing = perms.filter((p) => !principal.permissions.has(p));
       if (missing.length > 0) {
         throw AppError.forbidden("Your role does not allow this action", "PERMISSION_DENIED", { missing });
+      }
+    }
+
+    const staffPerms = this.reflector.getAllAndOverride<Permission[] | undefined>(STAFF_PERMISSIONS_KEY, targets);
+    if (staffPerms && staffPerms.length > 0) {
+      if (principal.type !== "STAFF") throw AppError.forbidden("This area is for ERP staff", "STAFF_ONLY");
+      const missing = staffPerms.filter((p) => !principal.permissions.has(p));
+      if (missing.length > 0) {
+        throw AppError.forbidden("Your role does not allow this action", "PERMISSION_DENIED", { missing, key: "PERMISSION_DENIED" });
       }
     }
     return true;

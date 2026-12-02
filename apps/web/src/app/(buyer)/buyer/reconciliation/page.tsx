@@ -1,12 +1,16 @@
 "use client";
 
 import { Suspense, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { ClipboardCheck, Download, Lock } from "lucide-react";
+import { AlertTriangle, ClipboardCheck, Download, Lock } from "lucide-react";
 import { Badge, Button, Callout, Card, CardContent, CardDescription, CardHeader, CardTitle, DataTable, Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, EmptyState, Input, KeyValue, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, type ColumnDef, DateRangePicker } from "@tobacco/ui";
 import { RequireBuyerPermission } from "@/components/buyer/require-buyer-session";
 import { BuyerQueryState, BuyerSelect } from "@/components/buyer/buyer-resource";
-import { buyerApi, describeError, saveBlob, useBuyerMutation, useBuyerQuery } from "@/lib/api";
+import { SHORTFALL_REASON_LABELS, SHORTFALL_STATUS_LABELS, type ShortfallOutcome, type ShortfallReason, type ShortfallStatus } from "@tobacco/shared";
+import { RaiseShortfallDialog, type RaiseShortfallTarget } from "@/components/buyer/shortfalls/raise-shortfall-dialog";
+import { shortfallTone } from "@/components/buyer/shortfalls/shortfall-drawer";
+import { buyerApi, describeError, saveBlob, useBuyerCan, useBuyerMutation, useBuyerQuery } from "@/lib/api";
 import { LoadingTable, PageIntro } from "../_components/buyer-data";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -25,11 +29,12 @@ type RecShipment = {
 type Bale = {
   id: string; barcode: string; buyerGrade: string; timbGrade: string | null; growerNo: string; lotNo: string;
   massKg: string; uscPerKg: string; usdValue: string; lifecycle: string; dispatched: boolean;
-  shipmentReference: string | null; received: boolean; receivedAt: string | null; allocated: boolean; discrepancy: string | null;
+  shipmentId: string | null; shipmentReference: string | null; received: boolean; receivedAt: string | null; allocated: boolean; discrepancy: string | null;
+  shortfall: { id: string; status: ShortfallStatus; outcome: ShortfallOutcome | null; reason: ShortfallReason } | null;
 };
 type Summary = {
   totalPurchasedBales: number; totalPurchasedMassKg: string; totalDispatchedBales: number; totalReceivedBales: number;
-  totalAllocatedBales: number; outstandingBales: number; notYetDispatchedBales: number; missingBales: number;
+  totalAllocatedBales: number; outstandingBales: number; notYetDispatchedBales: number; missingBales: number; missingPendingBales: number; missingApprovedBales: number;
   unexpectedBales: number; duplicateScans: number; openExceptions: number; resolvedExceptions: number; shipmentCount: number;
 };
 type Reconciliation = {
@@ -37,10 +42,7 @@ type Reconciliation = {
   buyerName: string | null; floorName: string; saleDate: string; status: string; summary: Summary;
   shipments: RecShipment[]; bales: Bale[]; allocationComplete: boolean; closedAt: string | null; closedByName: string | null;
 };
-type Warehouse = {
-  id: string; name: string; kind: string; active: boolean;
-  bays: Array<{ id: string; code: string; name?: string | null; active: boolean; rows: Array<{ id: string; code: string; capacityBales?: number | null; active: boolean }> }>;
-};
+type Warehouse = { id: string; name: string; kind: string; active: boolean };
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -50,9 +52,10 @@ const lifecycleLabel: Record<string, string> = {
   ARRIVED_NOT_RECEIVED: "Arrived · not received",
   RECEIVED: "Received",
   ALLOCATED: "Allocated",
+  WRITTEN_OFF: "Written off",
 };
 const lifecycleTone = (l: string): "neutral" | "warning" | "success" | "danger" =>
-  l === "ALLOCATED" || l === "RECEIVED" ? "success" : l === "IN_TRANSIT" || l === "ARRIVED_NOT_RECEIVED" ? "warning" : "neutral";
+  l === "ALLOCATED" || l === "RECEIVED" ? "success" : l === "IN_TRANSIT" || l === "ARRIVED_NOT_RECEIVED" ? "warning" : l === "WRITTEN_OFF" ? "danger" : "neutral";
 
 // ── Page ──────────────────────────────────────────────────────────────────────
 
@@ -76,12 +79,11 @@ function ReconciliationPageInner() {
   const [detailOpen, setDetailOpen]   = useState(Boolean(initialPurchase));
   const [actionError, setActionError] = useState<string | null>(null);
   const [closeReason, setCloseReason] = useState("");
+  const [raiseTarget, setRaiseTarget] = useState<RaiseShortfallTarget | null>(null);
 
   // Allocate sub-dialog
   const [allocateOpen, setAllocateOpen]   = useState(false);
   const [warehouseId, setWarehouseId]     = useState("");
-  const [bayId, setBayId]                 = useState("");
-  const [startingRowId, setStartingRowId] = useState("");
 
   useEffect(() => { if (initialPurchase) { setSelectedId(initialPurchase); setDetailOpen(true); } }, [initialPurchase]);
 
@@ -105,8 +107,8 @@ function ReconciliationPageInner() {
     { invalidate: [["reconciliation", selectedId], ["reconciliations"], ["purchases"]], success: "Reconciliation closed", toastError: false },
   );
   const allocate = useBuyerMutation(
-    (body: { purchaseId: string; warehouseId: string; bayId: string; startingRowId: string }) =>
-      buyerApi.post(`/buyer/reconciliations/${body.purchaseId}/allocate`, { warehouseId: body.warehouseId, bayId: body.bayId, startingRowId: body.startingRowId }),
+    (body: { purchaseId: string; warehouseId: string }) =>
+      buyerApi.post(`/buyer/reconciliations/${body.purchaseId}/allocate`, { warehouseId: body.warehouseId }),
     { invalidate: [["reconciliation", selectedId], ["reconciliations"], ["purchases"]], success: "Bales allocated to warehouse storage", toastError: false },
   );
 
@@ -138,12 +140,10 @@ function ReconciliationPageInner() {
   async function allocateReconciliation() {
     if (!selectedId) return;
     setActionError(null);
-    try { await allocate.mutateAsync({ purchaseId: selectedId, warehouseId, bayId, startingRowId }); setAllocateOpen(false); }
+    try { await allocate.mutateAsync({ purchaseId: selectedId, warehouseId }); setAllocateOpen(false); }
     catch (e) { setActionError(describeError(e)); }
   }
 
-  const selectedWarehouse = warehouses.data?.find((w) => w.id === warehouseId);
-  const selectedBay = selectedWarehouse?.bays.find((b) => b.id === bayId);
   const summary = detail.data?.summary;
 
   // ── Columns ───────────────────────────────────────────────────────────────
@@ -205,7 +205,13 @@ function ReconciliationPageInner() {
     <RequireBuyerPermission permission="buyer.receiving.view">
       <PageIntro
         title="Receiving reconciliation"
-        description="Purchase-level reconciliation aggregates every associated shipment and physically received bale."
+        description="Per sale: what was bought, dispatched and received, and the bales that are missing."
+        actions={
+          <div className="flex flex-wrap gap-2">
+            <Button asChild variant="secondary"><Link href="/buyer/reconciliation/missing"><AlertTriangle /> Missing bales</Link></Button>
+            <Button asChild variant="secondary"><Link href="/buyer/reports/receiving?report=sales-reconciliation"><Download /> Sales reconciliation report</Link></Button>
+          </div>
+        }
       />
 
       {/* Filter bar */}
@@ -292,11 +298,10 @@ function ReconciliationPageInner() {
                   // Pre-fill warehouse from the shipment's destination — user only needs to pick bay + row
                   const shipmentWarehouseId = detail.data?.shipments.find((s) => s.destinationWarehouse)?.destinationWarehouse?.id ?? "";
                   setWarehouseId(shipmentWarehouseId);
-                  setBayId("");
-                  setStartingRowId("");
                   setAllocateOpen(true);
                 }}
                 onReport={downloadReport}
+                onRaise={setRaiseTarget}
               />
             ) : null}
           </DialogBody>
@@ -307,13 +312,15 @@ function ReconciliationPageInner() {
         </DialogContent>
       </Dialog>
 
+      <RaiseShortfallDialog target={raiseTarget} onClose={() => setRaiseTarget(null)} />
+
       {/* ── Allocate sub-dialog ───────────────────────────────────────────────── */}
       <Dialog open={allocateOpen} onOpenChange={setAllocateOpen}>
         <DialogContent size="lg">
           <DialogHeader>
-            <DialogTitle>Allocate warehouse storage</DialogTitle>
+            <DialogTitle>Arrange the remaining bales on decks</DialogTitle>
             <DialogDescription>
-              Bales will be stored sequentially from the selected starting row.
+              Received bales that are not on a deck yet are put on decks by grade: each grade fills one deck, then carries on to the next.
               Warehouse is pre-filled from the shipment destination.
             </DialogDescription>
           </DialogHeader>
@@ -321,34 +328,20 @@ function ReconciliationPageInner() {
             <BuyerSelect
               label="Warehouse"
               value={warehouseId}
-              onValueChange={(v) => { setWarehouseId(v); setBayId(""); setStartingRowId(""); }}
+              onValueChange={setWarehouseId}
               placeholder="Select warehouse"
               options={(warehouses.data ?? []).filter((w) => w.active && w.kind === "STANDARD").map((w) => ({ value: w.id, label: w.name }))}
-            />
-            <BuyerSelect
-              label="Bay"
-              value={bayId}
-              onValueChange={(v) => { setBayId(v); setStartingRowId(""); }}
-              placeholder="Select bay"
-              options={(selectedWarehouse?.bays ?? []).filter((b) => b.active).map((b) => ({ value: b.id, label: b.name ? `${b.code} · ${b.name}` : b.code }))}
-            />
-            <BuyerSelect
-              label="Starting row"
-              value={startingRowId}
-              onValueChange={setStartingRowId}
-              placeholder="Select starting row"
-              options={(selectedBay?.rows ?? []).filter((r) => r.active).map((r) => ({ value: r.id, label: `${r.code}${r.capacityBales ? ` · capacity ${r.capacityBales}` : ""}` }))}
             />
           </DialogBody>
           <DialogFooter>
             <Button variant="secondary" onClick={() => setAllocateOpen(false)}>Cancel</Button>
             <Button
               variant="success"
-              disabled={!warehouseId || !bayId || !startingRowId || allocate.isPending}
+              disabled={!warehouseId || allocate.isPending}
               loading={allocate.isPending}
               onClick={() => void allocateReconciliation()}
             >
-              Allocate bales
+              Arrange bales
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -360,16 +353,31 @@ function ReconciliationPageInner() {
 // ── Detail panel (renders inside the dialog body) ─────────────────────────────
 
 function ReconciliationDetail({
-  data, summary, actionError, closeReason, setCloseReason, closing, allocating, onClose, onAllocate, onReport,
+  data, summary, actionError, closeReason, setCloseReason, closing, allocating, onClose, onAllocate, onReport, onRaise,
 }: {
   data: Reconciliation; summary?: Summary; actionError: string | null;
   closeReason: string; setCloseReason: (v: string) => void;
   closing: boolean; allocating: boolean;
   onClose: () => void; onAllocate: () => void;
   onReport: (f: "pdf" | "csv" | "json") => void;
+  onRaise: (t: RaiseShortfallTarget) => void;
 }) {
   const canClose    = data.status === "IN_PROGRESS";
   const canAllocate = data.status === "CLOSED" && !data.allocationComplete;
+  const canReport   = useBuyerCan()("buyer.receiving.exceptions") && data.status === "IN_PROGRESS";
+
+  // What could be reported missing: per arrived shipment, its bales not received and not yet reported; and the bales never dispatched.
+  const ARRIVED = ["ARRIVED", "RECEIVING", "RECONCILIATION_REQUIRED", "CONFIRMED", "STORAGE_IN_PROGRESS", "ALLOCATED"];
+  const reportable: RaiseShortfallTarget[] = !canReport ? [] : [
+    ...data.shipments
+      .filter((s) => ARRIVED.includes(s.status))
+      .map((s) => ({ purchaseId: data.purchaseId, purchaseReference: data.purchaseReference, shipmentId: s.id, shipmentReference: s.reference, count: data.bales.filter((b) => b.shipmentId === s.id && !b.received && !b.shortfall).length }))
+      .filter((t) => t.count > 0),
+    ...(data.shipments.some((s) => s.status === "DRAFT") || !data.shipments.some((s) => s.status !== "DRAFT" && s.status !== "CANCELLED")
+      ? []
+      : [{ purchaseId: data.purchaseId, purchaseReference: data.purchaseReference, count: data.bales.filter((b) => !b.dispatched && !b.shortfall && b.lifecycle === "NOT_DISPATCHED").length }].filter((t) => t.count > 0)),
+  ];
+  const missing = data.bales.filter((b) => b.shortfall);
 
   return (
     <div className="space-y-6">
@@ -391,7 +399,7 @@ function ReconciliationDetail({
           { label: "Allocated bales",                    value: summary.totalAllocatedBales },
           { label: "Outstanding (dispatched, not rcvd)", value: summary.outstandingBales },
           { label: "Not yet dispatched",                 value: summary.notYetDispatchedBales },
-          { label: "Missing bales",                      value: summary.missingBales },
+          { label: "Missing bales (pending / approved)", value: `${summary.missingBales} (${summary.missingPendingBales} / ${summary.missingApprovedBales})` },
           { label: "Unexpected bales",                   value: summary.unexpectedBales },
           { label: "Duplicate scans",                    value: summary.duplicateScans },
           { label: "Open exceptions",                    value: summary.openExceptions },
@@ -401,13 +409,13 @@ function ReconciliationDetail({
       {/* Status callouts */}
       {data.status === "AWAITING_SHIPMENTS" && (
         <Callout tone="warning" title="Awaiting shipments">
-          Import at least one shipment for this purchase before reconciling.
+          Create and dispatch at least one shipment for this purchase before reconciling.
         </Callout>
       )}
       {data.status === "IN_PROGRESS" && (
         <Callout tone="info" title="Reconciliation in progress">
-          The reconciliation stays open while shipments are imported, received and reconciled.
-          It can be closed once every purchased bale has been dispatched and received and all exceptions are resolved.
+          The reconciliation stays open while shipments are dispatched, received and reconciled.
+          It can be closed once every purchased bale has been dispatched and received, or reported missing and approved by a supervisor, and all exceptions are resolved.
         </Callout>
       )}
       {data.status === "CLOSED" && !data.allocationComplete && (
@@ -462,6 +470,44 @@ function ReconciliationDetail({
         </div>
       </div>
 
+      {/* Missing bales */}
+      {(missing.length > 0 || reportable.length > 0) && (
+        <div data-testid="missing-section">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold">Missing bales</h3>
+            <Button asChild size="sm" variant="secondary"><Link href={`/buyer/reconciliation/missing?purchase=${data.purchaseId}`}>Open in Missing Bales</Link></Button>
+          </div>
+          {reportable.length > 0 && (
+            <Callout tone="warning" title="Bales not accounted for" className="mb-3" action={undefined}>
+              <p className="mb-2">Report them so a supervisor can investigate where they went and approve the outcome.</p>
+              <div className="flex flex-wrap gap-2">
+                {reportable.map((t) => (
+                  <Button key={t.shipmentId ?? "undispatched"} size="sm" variant="danger" onClick={() => onRaise(t)} data-testid={t.shipmentId ? `report-missing-${t.shipmentReference}` : "report-missing-undispatched"}>
+                    <AlertTriangle /> {t.shipmentId ? `Report ${t.count} not received on ${t.shipmentReference}` : `Report ${t.count} never dispatched`}
+                  </Button>
+                ))}
+              </div>
+            </Callout>
+          )}
+          {missing.length > 0 && (
+            <div className="max-h-56 overflow-auto rounded-xl border border-border">
+              <Table aria-label="Missing bales of this purchase">
+                <TableHeader><TableRow><TableHead>Barcode</TableHead><TableHead>Reason</TableHead><TableHead>Status</TableHead></TableRow></TableHeader>
+                <TableBody>
+                  {missing.map((b) => (
+                    <TableRow key={b.id}>
+                      <TableCell className="font-mono text-xs">{b.barcode}</TableCell>
+                      <TableCell>{SHORTFALL_REASON_LABELS[b.shortfall!.reason]}</TableCell>
+                      <TableCell><Badge tone={shortfallTone(b.shortfall!.status)} dot>{SHORTFALL_STATUS_LABELS[b.shortfall!.status]}{b.shortfall!.outcome ? ` · ${b.shortfall!.outcome === "LOST" ? "lost" : "found"}` : ""}</Badge></TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Bale comparison */}
       <div>
         <h3 className="mb-2 text-sm font-semibold">Bale-level comparison</h3>
@@ -500,10 +546,10 @@ function ReconciliationDetail({
       </div>
 
       {/* Discrepancy callout */}
-      {summary && (summary.openExceptions > 0 || summary.unexpectedBales > 0 || summary.duplicateScans > 0 || summary.missingBales > 0) && (
+      {summary && (summary.openExceptions > 0 || summary.unexpectedBales > 0 || summary.duplicateScans > 0 || summary.missingPendingBales > 0) && (
         <Callout tone="danger" title="Discrepancies to resolve">
           <ul className="list-disc pl-5">
-            {summary.missingBales    > 0 && <li>{summary.missingBales} missing bale(s)</li>}
+            {summary.missingPendingBales > 0 && <li>{summary.missingPendingBales} missing bale(s) waiting for a supervisor to investigate and approve</li>}
             {summary.unexpectedBales > 0 && <li>{summary.unexpectedBales} unexpected bale(s)</li>}
             {summary.duplicateScans  > 0 && <li>{summary.duplicateScans} duplicate scan(s)</li>}
             {summary.openExceptions  > 0 && <li>{summary.openExceptions} open exception(s)</li>}

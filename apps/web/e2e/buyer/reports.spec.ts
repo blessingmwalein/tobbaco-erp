@@ -111,7 +111,10 @@ test.describe("Buyer reports (real API + database)", () => {
     expect(csv.suggestedFilename()).toMatch(/^inventory-position_\d{4}-\d{2}-\d{2}\.csv$/);
     const csvText = readFileSync((await csv.path())!, "utf8");
     expect(csvText.charCodeAt(0)).toBe(0xfeff);
-    expect(csvText.trimEnd().split("\r\n")).toHaveLength(1 + 8 + 1); // header + 8 bales on hand + totals
+    const csvLines = csvText.trimEnd().split("\r\n");
+    const csvHeader = csvLines.findIndex((l) => l.startsWith("Barcode,"));
+    expect(csvHeader).toBeGreaterThan(0); // the company letterhead lines come first
+    expect(csvLines.slice(csvHeader)).toHaveLength(1 + 8 + 1); // header + 8 bales on hand + totals
 
     const xlsx = await Promise.all([page.waitForEvent("download"), page.getByTestId("report-export-xlsx").click()]).then(([d]) => d);
     expect(xlsx.suggestedFilename()).toMatch(/\.xlsx$/);

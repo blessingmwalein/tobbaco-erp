@@ -21,24 +21,25 @@ import {
   Switch,
 } from "@tobacco/ui";
 import type { AppUser, Permission } from "@tobacco/shared";
-import { useAction, useDb } from "@/mock/hooks";
-import { saveUser } from "@/mock/domain/admin";
+import { useDb } from "@/mock/hooks";
+import { useSaveUser } from "@/erp/hooks/admin";
+import type { LinkInfo } from "./activation-link-dialog";
 import { EffectivePermissions, PermissionChips } from "./permission-picker";
 import { userFormSchema, type UserForm } from "./schemas";
 
 /** Create / edit a user: roles, selling-point restriction, permission overrides, active flag + live effective-permissions preview. */
-export function UserDialog({ open, onOpenChange, user }: { open: boolean; onOpenChange: (o: boolean) => void; user?: AppUser }) {
+export function UserDialog({ open, onOpenChange, user, onLink }: { open: boolean; onOpenChange: (o: boolean) => void; user?: AppUser; onLink?: (info: LinkInfo) => void }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent size="xl" data-testid="user-dialog">
         {/* Mounted only while open, so the form state starts fresh from `user` each time. */}
-        {open ? <UserDialogBody key={user?.id ?? "new"} user={user} onClose={() => onOpenChange(false)} /> : null}
+        {open ? <UserDialogBody key={user?.id ?? "new"} user={user} onClose={() => onOpenChange(false)} onLink={onLink} /> : null}
       </DialogContent>
     </Dialog>
   );
 }
 
-function UserDialogBody({ user, onClose }: { user?: AppUser; onClose: () => void }) {
+function UserDialogBody({ user, onClose, onLink }: { user?: AppUser; onClose: () => void; onLink?: (info: LinkInfo) => void }) {
   const roles = useDb((db) => db.roles);
   const sellingPoints = useDb((db) => db.sellingPoints);
   const [roleIds, setRoleIds] = useState<string[]>(user?.roleIds ?? []);
@@ -47,7 +48,7 @@ function UserDialogBody({ user, onClose }: { user?: AppUser; onClose: () => void
   const [deny, setDeny] = useState<Permission[]>(user?.permissionOverrides.deny ?? []);
   const [active, setActive] = useState(user?.active ?? true);
   const [error, setError] = useState<string | null>(null);
-  const { run, isPending } = useAction(saveUser, { silent: true, success: (u) => `User ${u.name} saved` });
+  const { run, isPending } = useSaveUser({ silent: true, success: (u) => `User ${u.name} saved` });
 
   const form = useForm<UserForm>({ resolver: zodResolver(userFormSchema), defaultValues: { name: user?.name ?? "", email: user?.email ?? "" } });
   const { errors } = form.formState;
@@ -58,8 +59,11 @@ function UserDialogBody({ user, onClose }: { user?: AppUser; onClose: () => void
   const submit = form.handleSubmit(async (values) => {
     setError(null);
     const res = await run({ id: user?.id, name: values.name, email: values.email, roleIds, sellingPointIds: spIds, grant, deny, active });
-    if (res.ok) onClose();
-    else setError(res.error.message);
+    if (res.ok) {
+      // API mode: a NEW user has no password yet — show the one-time activation link to hand over.
+      if (res.data.activation) onLink?.({ userName: res.data.name, email: res.data.email, link: res.data.activation });
+      onClose();
+    } else setError(res.error.message);
   });
 
   return (

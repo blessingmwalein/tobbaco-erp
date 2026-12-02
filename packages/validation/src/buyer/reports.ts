@@ -47,6 +47,8 @@ export type ReportQuery = z.infer<typeof reportQuerySchema>;
 export const reportExportQuerySchema = reportFiltersSchema
   .extend({
     format: z.enum(["pdf", "xlsx", "csv"]),
+    /** CSV only: leave out the letterhead lines above the table (data only, for programs). */
+    plain: flag,
     sort: text(40),
     dir: z.enum(["asc", "desc"]).optional(),
   })

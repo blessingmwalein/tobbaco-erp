@@ -10,7 +10,7 @@ const dec = (v: Prisma.Decimal | null | undefined, scale: number) => (v ?? ZERO)
 const ymd = (d: Date) => d.toISOString().slice(0, 10);
 const contains = (s: string) => ({ contains: s, mode: "insensitive" as const });
 
-/** Shipment status -> the dashboard stage it belongs to. CANCELLED belongs to none. */
+/** Shipment status -> the dashboard stage it belongs to. CANCELLED and DRAFT (still being loaded, not yet dispatched) belong to none. */
 const STAGES = {
   inTransit: ["IN_TRANSIT"],
   arrived: ["ARRIVED"],

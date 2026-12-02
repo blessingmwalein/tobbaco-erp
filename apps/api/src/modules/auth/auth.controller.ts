@@ -17,6 +17,12 @@ import { toPublicPrincipal } from "./principal.service";
 import { PrincipalService } from "./principal.service";
 
 const LOGIN_LIMIT = { default: { limit: 10, ttl: 60_000 } };
+/**
+ * ERP staff share one office connection (one IP), and the whole floor signs in at shift start and reloads pages all day, so the
+ * per-IP limits are much higher than for buyers. Brute force is stopped per ACCOUNT (lockout after repeated failures), not per IP.
+ */
+const STAFF_LOGIN_LIMIT = { default: { limit: 60, ttl: 60_000 } };
+const REFRESH_LIMIT = { default: { limit: 120, ttl: 60_000 } };
 
 @ApiTags("auth")
 @Controller("auth")
@@ -36,7 +42,7 @@ export class AuthController {
   }
 
   @Public()
-  @Throttle(LOGIN_LIMIT)
+  @Throttle(STAFF_LOGIN_LIMIT)
   @Post("staff/login")
   @HttpCode(200)
   @ApiOperation({ summary: "ERP staff sign-in (administrators)" })
@@ -45,7 +51,7 @@ export class AuthController {
   }
 
   @Public()
-  @Throttle(LOGIN_LIMIT)
+  @Throttle(REFRESH_LIMIT)
   @Post("refresh")
   @HttpCode(200)
   @ApiOperation({ summary: "Rotate the refresh token and get a new access token" })

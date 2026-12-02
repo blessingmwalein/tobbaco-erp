@@ -38,6 +38,8 @@ export interface AppUser extends DemoFlag {
   sellingPointIds: string[];
   permissionOverrides: { grant: Permission[]; deny: Permission[] };
   lastLoginAt?: ISODateTime;
+  /** API only: invited by an administrator but has not set a password yet. */
+  pendingActivation?: boolean;
 }
 
 // ── Master data ──────────────────────────────────────────────────

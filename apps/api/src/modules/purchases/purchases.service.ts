@@ -1,3 +1,4 @@
+import { isDispatchedShipmentStatus } from "@tobacco/shared";
 import { Inject, Injectable } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
 import type { InvoiceQuery, PageQuery, PurchaseQuery } from "@tobacco/validation";
@@ -8,7 +9,8 @@ import { PrismaService } from "../../database/prisma.service";
 
 const money = (v: Prisma.Decimal | null | undefined) => v?.toString() ?? null;
 const purchaseDto = (p: any) => {
-  const shipments = (p.shipments ?? []) as Array<{ expectedBales: number; expectedMassKg: Prisma.Decimal; bales: Array<{ status: string }> }>;
+  // A shipment still being loaded (DRAFT) only RESERVES bales: it is not dispatched, so it counts in none of these totals.
+  const shipments = ((p.shipments ?? []) as Array<{ status?: string; expectedBales: number; expectedMassKg: Prisma.Decimal; bales: Array<{ status: string }> }>).filter((s) => isDispatchedShipmentStatus(s.status ?? "IN_TRANSIT"));
   const totalDispatchedBales = shipments.reduce((total, s) => total + s.expectedBales, 0);
   const totalReceivedBales = shipments.reduce((total, s) => total + s.bales.filter((b) => ["RECEIVED", "ALLOCATED"].includes(b.status)).length, 0);
   const totalAllocatedBales = shipments.reduce((total, s) => total + s.bales.filter((b) => b.status === "ALLOCATED").length, 0);
@@ -58,7 +60,7 @@ export class PurchasesService {
     };
     const db = this.prisma.forOrganisation(buyer.organisationId);
     const [rows, total] = await Promise.all([
-      db.purchase.findMany({ where, orderBy: orderBy(q, ["saleDate", "reference", "createdAt"] as const, "saleDate"), ...pageArgs(q), include: { invoice: { select: { invoiceNumber: true, reference: true, buyerNameOnInvoice: true, company: true } }, reconciliation: { select: { status: true } }, shipments: { select: { expectedBales: true, expectedMassKg: true, bales: { select: { status: true } } } } } }),
+      db.purchase.findMany({ where, orderBy: orderBy(q, ["saleDate", "reference", "createdAt"] as const, "saleDate"), ...pageArgs(q), include: { invoice: { select: { invoiceNumber: true, reference: true, buyerNameOnInvoice: true, company: true } }, reconciliation: { select: { status: true } }, shipments: { select: { status: true, expectedBales: true, expectedMassKg: true, bales: { select: { status: true } } } } } }),
       db.purchase.count({ where }),
     ]);
     return toPage(rows.map(purchaseDto), total, q);
@@ -84,11 +86,13 @@ export class PurchasesService {
       let allocated = false;
       if (line) {
         shipmentReference = line.shipment?.reference ?? null;
-        if (line.status === "ALLOCATED") { lifecycle = "ALLOCATED"; allocated = true; received = true; }
+        if (line.shipment?.status === "DRAFT") { /* loaded on a truck that has not left: reserved, not dispatched */ }
+        else if (line.status === "ALLOCATED") { lifecycle = "ALLOCATED"; allocated = true; received = true; }
         else if (line.status === "RECEIVED" || b.receivedAt) { lifecycle = "RECEIVED"; received = true; }
         else if (line.shipment?.status === "ARRIVED" || line.shipment?.status === "RECEIVING" || line.shipment?.status === "CONFIRMED") lifecycle = "ARRIVED_NOT_RECEIVED";
         else lifecycle = "IN_TRANSIT";
       }
+      if (b.status === "EXCEPTION") lifecycle = "WRITTEN_OFF"; // approved as lost by a supervisor (see missing bales)
       return this.baleDto(b, { lifecycle, shipmentReference, received, allocated });
     });
     const shipmentsDto = p.shipments.map((s: any) => ({

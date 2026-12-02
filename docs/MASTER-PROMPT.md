@@ -101,8 +101,8 @@ Documented values for V100060: scale barcodes 2609170001–3, masses 112/98/105 
 ```
 tobacco-erp/
 ├── apps/
-│   ├── web/                 # Next.js (App Router) — Phase 1
-│   └── api/                 # NestJS modular monolith — NOT created until Phase 2 approval
+│   ├── web/                 # Next.js (App Router) — Phase 1 UI; modules switch to the API one by one (ADR-0011)
+│   └── api/                 # NestJS modular monolith — Buyer Portal (2026-11-12) + internal ERP identity/RBAC (2026-11-25)
 ├── packages/
 │   ├── ui/                  # shadcn-style components, customised design system
 │   ├── shared/              # domain types, permissions, roles, message catalogue, fixtures
@@ -345,10 +345,17 @@ Use available skills and tools where they add value (UI/UX, frontend, accessibil
 
 ## Appendix C — Phase 1 as-built snapshot (2026-11-10)
 
-- **Structure:** `apps/web` + `packages/{ui, shared, validation, design-system, config}`; `apps/api` intentionally absent.
+- **Structure:** `apps/web` + `packages/{ui, shared, validation, design-system, config}`; `apps/api` intentionally absent *at the time of this snapshot* (it now exists — see Appendix D).
 - **Pages:** 57 page files = 56 routes + the root redirect: **1** login; **42** back-office pages (dashboard, sale-day workflow, daily setup ×2, TIMB ×4, registers ×4, receiving ×5, tickets, floor summary, batches ×2, sales ×2, approvals, finance ×7, dispatch ×3, reports ×2, administration ×6); **13** floor-workspace pages (hub, receiving ×2, tickets ×2, floor summary ×2, data capture ×4, dispatch ×2).
 - **Mock layer:** 13 domain operation modules, a transactional store, **12 presets** (11 sale-day stages + a validation showcase), simulated scanner/scale/printer/CloudPay/TIMB adapters (all labelled).
 - **Tests (all passing):** 290 unit tests (256 web, 13 shared, 21 validation) and 67 Playwright end-to-end tests (journeys per module, negative and role cases, admin/reports) plus an axe-core sweep over every screen with **0 serious/critical** WCAG A/AA violations; typecheck clean across 5 workspaces; lint 0 errors.
 - **Documentation:** 48 markdown files; 76 auto-captured screenshots; generated review document (`docs/review/phase-1-ui-review.md`).
 - **Known gaps / pending:** Dribbble design fusion (images not yet supplied); dark mode deferred; PDF export is print-to-PDF only; server-side everything arrives with the backend.
 - **Run it:** `pnpm install && pnpm dev` → http://localhost:3000 → pick a demo role → user menu → *Demo controls*.
+
+## Appendix D — Backend status (2026-11-25)
+
+- **Gate:** OPEN. The owner approved the UI and opened the backend — for the Buyer Portal on 2026-11-12, for the whole internal ERP on 2026-11-25 (their words: "Approve the UI as it is, start the backend"). Decisions: **follow the plan order** (Phase 2 leftovers → 3 master data → 4 daily setup + TIMB → 5 receiving → 6 tickets/floor summary → 7 data capture/balancing → 8 stop orders/finance → 9 payments → 10 dispatch → 11 reports/hardening → 12 production); **module by module** behind `NEXT_PUBLIC_ERP_API_MODULES` with the mock as fallback until the API is verified; **unanswered business rules** (UQ-05/06/13/22/23 …) are built as configurable, visibly "Unverified" defaults and logged in `docs/research/unresolved-business-questions.md` — do not stop for them.
+- **Built:** Buyer Portal (real API + database); internal ERP Increment 1 — real staff login, roles/permissions as data, audit view, settings, reference data (`/api/v1/erp/**`). See `docs/progress.md`, ADR-0007…0012 and `docs/ops/deploy-runbook.md`.
+- **Still hard rules:** never send real payments in development (CloudPay stays a placeholder); the manuals remain the source of truth; never commit or push sample files that hold real buyer or grower data; tests run only against a disposable database/API/web instance, never the owner's development stack.
+

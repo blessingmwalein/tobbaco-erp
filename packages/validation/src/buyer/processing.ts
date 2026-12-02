@@ -4,7 +4,7 @@ import { isoDateSchema, pageQuerySchema, uuidSchema } from "./common";
 
 const text = (max: number) => z.string().trim().min(1).max(max);
 const decimal = z.string().regex(/^\d+(?:\.\d{1,3})?$/);
-export const processingCompanySchema = companyProfileSchema;
+export const processingCompanySchema = companyProfileSchema.omit({ taxNo: true }); // a processing company has no tax number of its own on file
 export const createProcessingCompanySchema = processingCompanySchema;
 export const updateProcessingCompanySchema = processingCompanySchema.partial().refine((v) => Object.keys(v).length > 0, "Nothing to change");
 export const processingCompanyStatusSchema = z.object({ active: z.boolean() });

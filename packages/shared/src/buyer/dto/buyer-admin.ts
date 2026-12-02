@@ -9,6 +9,10 @@ export interface BuyerOrganisationDto {
   code: string;
   name: string;
   registrationNo: string | null;
+  /** Tax / VAT number printed on the letterhead. */
+  taxNo: string | null;
+  /** The company has uploaded a logo for the letterhead. */
+  hasLogo: boolean;
   address: string | null;
   contactPerson: string | null;
   phone: string | null;

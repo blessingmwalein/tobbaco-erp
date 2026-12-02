@@ -1,5 +1,6 @@
 import { MOCK_DB_VERSION, createSeedDb } from "@tobacco/shared/fixtures";
 import type { MockDb } from "@tobacco/shared";
+import { anyErpApi } from "@/erp/config";
 
 /**
  * MOCK database: one in-memory object persisted to localStorage.
@@ -9,7 +10,9 @@ import type { MockDb } from "@tobacco/shared";
  * That gives atomic "all or nothing" operations and immutable snapshots (old references never change),
  * which keeps React and TanStack Query structural sharing happy.
  */
-const STORAGE_KEY = "tobacco-erp-mock-db";
+// In API mode the mock database holds API-owned data copied in by the bridge, so it lives under its own key: switching the
+// API on or off never mixes demo state with API-backed state.
+const STORAGE_KEY = anyErpApi ? "tobacco-erp-mock-db:api" : "tobacco-erp-mock-db";
 
 let current: MockDb | null = null;
 const listeners = new Set<() => void>();

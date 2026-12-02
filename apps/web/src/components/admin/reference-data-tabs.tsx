@@ -16,18 +16,18 @@ import {
 } from "@tobacco/ui";
 import type { BaleLocation, Season, SellingPoint, TimbGrade, Warehouse } from "@tobacco/shared";
 import { PermissionButton } from "@/lib/permissions";
-import { useAction, useDbQuery } from "@/mock/hooks";
+import { useDbQuery } from "@/mock/hooks";
 import {
-  activateSeason,
-  deleteBaleLocation,
-  deleteTimbGrade,
-  saveBaleLocation,
-  saveSeason,
-  saveSellingPoint,
-  saveTimbGrade,
-  saveWarehouse,
-  setWarehouseActive,
-} from "@/mock/domain/admin";
+  useActivateSeason,
+  useDeleteBaleLocation,
+  useDeleteTimbGrade,
+  useSaveBaleLocation,
+  useSaveSeason,
+  useSaveSellingPoint,
+  useSaveTimbGrade,
+  useSaveWarehouse,
+  useSetWarehouseActive,
+} from "@/erp/hooks/admin";
 import { RefFormDialog } from "./ref-form-dialog";
 
 const PERM = "admin.reference-data" as const;
@@ -53,8 +53,8 @@ export function SeasonsTab() {
   const { data, isLoading } = useDbQuery(["admin", "ref", "seasons"], (db) => ({ seasons: db.seasons, current: db.settings.seasonYear }));
   const [open, setOpen] = useState(false);
   const [activate, setActivate] = useState<Season | null>(null);
-  const create = useAction(saveSeason, { silent: true, success: "Season added" });
-  const act = useAction(activateSeason, { success: (s) => `Season ${s.year} is now the active season` });
+  const create = useSaveSeason( { silent: true, success: "Season added" });
+  const act = useActivateSeason( { success: (s) => `Season ${s.year} is now the active season` });
 
   const columns: ColumnDef<Season, unknown>[] = [
     { accessorKey: "year", header: "Season", cell: ({ getValue }) => <span className="font-medium tabular">{getValue<number>()}</span> },
@@ -113,8 +113,8 @@ export function SeasonsTab() {
 export function SellingPointsTab() {
   const { data, isLoading } = useDbQuery(["admin", "ref", "selling-points"], (db) => ({ list: db.sellingPoints, current: db.settings.sellingPointId }));
   const [dialog, setDialog] = useState<{ sp?: SellingPoint } | null>(null);
-  const save = useAction(saveSellingPoint, { silent: true, success: "Selling point saved" });
-  const toggle = useAction(saveSellingPoint, { success: "Selling point updated" });
+  const save = useSaveSellingPoint( { silent: true, success: "Selling point saved" });
+  const toggle = useSaveSellingPoint( { success: "Selling point updated" });
 
   const columns: ColumnDef<SellingPoint, unknown>[] = [
     { accessorKey: "code", header: "Code", cell: ({ getValue }) => <span className="font-mono">{getValue<string>()}</span> },
@@ -199,8 +199,8 @@ export function BaleLocationsTab() {
   type Row = BaleLocation & { uses: number };
   const [dialog, setDialog] = useState<{ loc?: Row } | null>(null);
   const [del, setDel] = useState<Row | null>(null);
-  const save = useAction(saveBaleLocation, { silent: true, success: "Bale location saved" });
-  const remove = useAction(deleteBaleLocation, { success: "Bale location deleted" });
+  const save = useSaveBaleLocation( { silent: true, success: "Bale location saved" });
+  const remove = useDeleteBaleLocation( { success: "Bale location deleted" });
 
   const columns: ColumnDef<Row, unknown>[] = [
     { accessorKey: "code", header: "Code", cell: ({ getValue }) => <span className="font-mono">{getValue<string>()}</span> },
@@ -279,8 +279,8 @@ export function WarehousesTab() {
     buyers: db.buyers.map((b) => ({ value: b.code, label: `${b.code} · ${b.name}` })),
   }));
   const [dialog, setDialog] = useState<{ wh?: Warehouse } | null>(null);
-  const save = useAction(saveWarehouse, { silent: true, success: "Warehouse saved" });
-  const toggle = useAction(setWarehouseActive, { success: (w) => `${w.code} ${w.active ? "activated" : "deactivated"}` });
+  const save = useSaveWarehouse( { silent: true, success: "Warehouse saved" });
+  const toggle = useSetWarehouseActive( { success: (w) => `${w.code} ${w.active ? "activated" : "deactivated"}` });
 
   const columns: ColumnDef<Warehouse, unknown>[] = [
     { accessorKey: "code", header: "Code", cell: ({ getValue }) => <span className="font-mono">{getValue<string>()}</span> },
@@ -356,8 +356,8 @@ export function TimbGradesTab() {
   type Row = TimbGrade & { uses: number };
   const [dialog, setDialog] = useState<{ grade?: Row } | null>(null);
   const [del, setDel] = useState<Row | null>(null);
-  const save = useAction(saveTimbGrade, { silent: true, success: "Grade saved" });
-  const remove = useAction(deleteTimbGrade, { success: "Grade deleted" });
+  const save = useSaveTimbGrade( { silent: true, success: "Grade saved" });
+  const remove = useDeleteTimbGrade( { success: "Grade deleted" });
 
   const columns: ColumnDef<Row, unknown>[] = [
     {

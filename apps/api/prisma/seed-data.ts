@@ -4,6 +4,7 @@
  */
 import { hash } from "@node-rs/argon2";
 import { type BuyerRole, type PrismaClient } from "@prisma/client";
+import { ensureErpFoundation } from "./erp-foundation";
 
 const OPTIONS = { memoryCost: 19456, timeCost: 2, parallelism: 1 } as const;
 
@@ -20,6 +21,8 @@ export async function seedDemo(prisma: PrismaClient, password: string): Promise<
     update: { passwordHash, active: true },
     create: { email: "admin@tobacco-erp.test", name: "ERP Administrator", passwordHash, role: "ADMIN" },
   });
+  // Internal ERP: system roles, selling point, season, demo reference data and one demo staff user per role (admin@ gets System Administrator).
+  await ensureErpFoundation(prisma, { demo: true, demoPassword: password });
 
   const mz = await upsertOrgWith(prisma, { code: "MZ", name: "MOROZ TOBACCO", contactPerson: "Demo Contact", phone: "+263 77 000 0001", email: "office@moroz-demo.test", address: "Demo address, Harare (DEMO)", registrationNo: "DEMO-MZ-001" });
   const kt = await upsertOrgWith(prisma, { code: "KT", name: "KT TOBACCO (demo)", contactPerson: "Demo Contact", phone: "+263 77 000 0002", email: "office@kt-demo.test", address: "Demo address, Bulawayo (DEMO)", registrationNo: "DEMO-KT-001" });
@@ -27,6 +30,8 @@ export async function seedDemo(prisma: PrismaClient, password: string): Promise<
   const users: Array<[string, string, string, BuyerRole]> = [
     [mz.id, "admin@moroz-demo.test", "Moroz Administrator", "BUYER_ADMINISTRATOR"],
     [mz.id, "warehouse@moroz-demo.test", "Tafara Warehouse", "WAREHOUSE_MANAGER"],
+    [mz.id, "supervisor@moroz-demo.test", "Sipho Supervisor", "WAREHOUSE_SUPERVISOR"],
+    [mz.id, "dispatch@moroz-demo.test", "Dumisani Dispatch", "DISPATCH_CLERK"],
     [mz.id, "operations@moroz-demo.test", "Nyasha Operations", "OPERATIONS_OFFICER"],
     [mz.id, "finance@moroz-demo.test", "Rudo Finance", "FINANCE_OFFICER"],
     [mz.id, "viewer@moroz-demo.test", "Vimbai Viewer", "VIEWER"],

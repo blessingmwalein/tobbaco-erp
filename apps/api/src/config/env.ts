@@ -48,6 +48,15 @@ export const envSchema = z.object({
 
   LOGIN_MAX_FAILURES: z.coerce.number().int().min(3).default(5),
   LOGIN_LOCK_MINUTES: z.coerce.number().int().min(1).default(15),
+
+  /**
+   * Development/test ONLY: pin the ERP "today" (yyyy-mm-dd) so sale-day scenarios are repeatable. Refused in production —
+   * a pinned date there would silently mis-date every receiving, ticket and payment record.
+   */
+  ERP_BUSINESS_DATE: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, "ERP_BUSINESS_DATE must be yyyy-mm-dd")
+    .optional(),
 });
 
 export type Env = z.infer<typeof envSchema>;
@@ -67,6 +76,9 @@ export function parseEnv(source: Record<string, string | undefined> = process.en
   const parsed = envSchema.safeParse(source);
   if (!parsed.success) {
     throw new EnvError(parsed.error.issues.map((i) => `${i.path.join(".") || "env"}: ${i.message}`));
+  }
+  if (parsed.data.NODE_ENV === "production" && parsed.data.ERP_BUSINESS_DATE) {
+    throw new EnvError(["ERP_BUSINESS_DATE: must not be set in production (it pins the business date; remove it from the production environment)"]);
   }
   return parsed.data;
 }

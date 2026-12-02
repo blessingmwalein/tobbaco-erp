@@ -37,3 +37,11 @@ System Administrator · Supervisor · TIMB Clerk · Receiving Clerk · Receiving
 Password hashing (argon2/bcrypt), lockout/rate limiting on login, secure cookie or header token handling, CSRF considerations if cookies are used, input validation on every endpoint (Zod/class-validator), no secrets in source, least-privilege DB role, audit of auth events.
 
 Sources: brief Part 4; Manuals 01–09 (role tables).
+
+## As built (2026-11-25) - internal ERP
+
+- Roles, per-user grants/denies and selling-point restrictions are database rows (roles, staff_user_roles, staff_user_selling_points, staff_users.permissionGrants/permissionDenies), edited in Administration without a deployment.
+- Effective permissions = roles + grants - denies, computed by one shared function (packages/shared/src/rbac.ts) and recomputed from the database on every request; the access token carries identity only.
+- Every write under /api/v1/erp names its permission (@RequireStaffPermission); reads that every screen needs require only a signed-in staff user. A route-sweep test enforces this for every ERP route.
+- Selling-point scope is stored; services enforce it (empty list = all selling points) starting with the first selling-point-aware module (daily setup). The mock never enforced it.
+- See ADR-0010.

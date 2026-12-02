@@ -1,4 +1,4 @@
-import type { BuyerPermission, BuyerRoleId, PrincipalType } from "@tobacco/shared";
+import type { BuyerPermission, BuyerRoleId, Permission, PrincipalType } from "@tobacco/shared";
 
 /** The authenticated caller, resolved by AuthGuard on every request (fresh from the database, never trusted from the token). */
 export interface StaffPrincipal {
@@ -6,6 +6,12 @@ export interface StaffPrincipal {
   id: string;
   name: string;
   email: string;
+  /** ERP role ids (data in the `roles` table). */
+  roleIds: string[];
+  /** Effective permissions = roles ∪ grants − denies, recomputed from the database on every request (never carried in the token). */
+  permissions: ReadonlySet<Permission>;
+  /** Selling points this user may work at. EMPTY = all selling points. */
+  sellingPointIds: string[];
 }
 
 export interface BuyerPrincipal {

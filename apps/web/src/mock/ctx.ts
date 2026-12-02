@@ -1,5 +1,6 @@
 import {
   AppError,
+  computeEffectivePermissions,
   type AppUser,
   type MessageKey,
   type MockDb,
@@ -34,12 +35,7 @@ export function rolesOf(db: MockDb, user: AppUser): RoleDef[] {
 
 /** Role permissions + overrides.grant − overrides.deny. Inactive users have none. */
 export function effectivePermissions(db: MockDb, user: AppUser | undefined): Set<Permission> {
-  const set = new Set<Permission>();
-  if (!user || !user.active) return set;
-  for (const role of rolesOf(db, user)) for (const p of role.permissions) set.add(p);
-  for (const p of user.permissionOverrides.grant) set.add(p);
-  for (const p of user.permissionOverrides.deny) set.delete(p);
-  return set;
+  return computeEffectivePermissions(user, db.roles); // one shared implementation (the API uses the same function)
 }
 
 export function can(ctx: Ctx, permission: Permission): boolean {

@@ -1,5 +1,16 @@
-import { ALL_PERMISSIONS, yymmdd, type AppUser, type MockDb, type Permission, type RoleDef, type Settings } from "@tobacco/shared";
-import { createSeedDb } from "@tobacco/shared/fixtures";
+import {
+  ALL_PERMISSIONS,
+  APPROVABLE_ACTIONS,
+  SETTING_KEYS,
+  documentedSettingsDefaults,
+  yymmdd,
+  type AppUser,
+  type EditableSettings,
+  type MockDb,
+  type Permission,
+  type RoleDef,
+  type Settings,
+} from "@tobacco/shared";
 import { audit, effectivePermissions, failText, nextSeq, padNum, requirePermission, type Ctx } from "../ctx";
 
 /**
@@ -196,45 +207,14 @@ export function deleteRole(ctx: Ctx, input: { id: string }): void {
 }
 
 // ── Settings ────────────────────────────────────────────────────
-export type EditableSettings = Pick<
-  Settings,
-  | "localCurrencyCode"
-  | "rejectedSaleCodes"
-  | "unbookedPolicy"
-  | "requireDifferentBatchUser"
-  | "approvalRequiredFor"
-  | "companyName"
-  | "debitAccount"
-  | "bankCsvTransactionType"
->;
+// The editable settings, their documented defaults and the approvable actions live in @tobacco/shared (settings-registry.ts)
+// so the API and the mock can never disagree about them.
+export { APPROVABLE_ACTIONS, documentedSettingsDefaults, type EditableSettings };
 
-/** Actions that may require an approval instead of executing directly (brief Module 8 examples; triggers are UQ-06). */
-export const APPROVABLE_ACTIONS: Array<{ key: string; label: string }> = [
-  { key: "bale.correction", label: "Bale corrections (eject bale)" },
-  { key: "sale.balance-exception", label: "Sale balancing exceptions" },
-  { key: "sale.reverse", label: "Sale reversal" },
-  { key: "financial.adjustment", label: "Financial adjustments" },
-  { key: "payment.override", label: "Payment-related overrides" },
-  { key: "dispatch.cancel", label: "Dispatch cancellation" },
-];
-
-const EDITABLE_KEYS: Array<keyof EditableSettings> = [
-  "localCurrencyCode",
-  "rejectedSaleCodes",
-  "unbookedPolicy",
-  "requireDifferentBatchUser",
-  "approvalRequiredFor",
-  "companyName",
-  "debitAccount",
-  "bankCsvTransactionType",
-];
+const EDITABLE_KEYS: Array<keyof EditableSettings> = [...SETTING_KEYS];
 
 export function pickEditable(s: Settings): EditableSettings {
   return Object.fromEntries(EDITABLE_KEYS.map((k) => [k, s[k]])) as unknown as EditableSettings;
-}
-
-export function documentedSettingsDefaults(): EditableSettings {
-  return pickEditable(createSeedDb().settings);
 }
 
 export function saveSettings(ctx: Ctx, input: EditableSettings): Settings {

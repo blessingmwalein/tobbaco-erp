@@ -13,6 +13,8 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@tobacco/ui";
+import { anyErpApi } from "@/erp/config";
+import { erpSignOut } from "@/erp/auth";
 import { useCurrentUser } from "@/lib/permissions";
 import { useSession } from "@/lib/session";
 import { useDb } from "@/mock/hooks";
@@ -62,33 +64,40 @@ export function UserMenu({ inverted }: { inverted?: boolean }) {
           </button>
         </DropdownMenuTrigger>
         <DropdownMenuContent className="w-72" align="end">
-          <DropdownMenuLabel className="flex items-center gap-2">
-            <Users className="size-3.5" aria-hidden /> Switch demo user (changes permissions)
-          </DropdownMenuLabel>
-          <DropdownMenuRadioGroup
-            value={user.id}
-            onValueChange={(id) => {
-              signIn(id);
-              router.refresh();
-            }}
-          >
-            {users.map((u) => (
-              <DropdownMenuRadioItem key={u.id} value={u.id} onSelect={(e) => e.preventDefault()}>
-                <span className="flex flex-col leading-tight">
-                  <span className="text-sm">{roleLabels[u.id]}</span>
-                  <span className="text-xs text-muted-foreground">{u.name}</span>
-                </span>
-              </DropdownMenuRadioItem>
-            ))}
-          </DropdownMenuRadioGroup>
-          <DropdownMenuSeparator />
-          <DropdownMenuItem onSelect={() => setDemoOpen(true)}>
-            <FlaskConical /> Demo controls…
-          </DropdownMenuItem>
+          {anyErpApi ? null : (
+            <>
+              <DropdownMenuLabel className="flex items-center gap-2">
+                <Users className="size-3.5" aria-hidden /> Switch demo user (changes permissions)
+              </DropdownMenuLabel>
+              <DropdownMenuRadioGroup
+                value={user.id}
+                onValueChange={(id) => {
+                  signIn(id);
+                  router.refresh();
+                }}
+              >
+                {users.map((u) => (
+                  <DropdownMenuRadioItem key={u.id} value={u.id} onSelect={(e) => e.preventDefault()}>
+                    <span className="flex flex-col leading-tight">
+                      <span className="text-sm">{roleLabels[u.id]}</span>
+                      <span className="text-xs text-muted-foreground">{u.name}</span>
+                    </span>
+                  </DropdownMenuRadioItem>
+                ))}
+              </DropdownMenuRadioGroup>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={() => setDemoOpen(true)}>
+                <FlaskConical /> Demo controls…
+              </DropdownMenuItem>
+            </>
+          )}
           <DropdownMenuItem
             onSelect={() => {
-              signOut();
-              router.replace("/login");
+              if (anyErpApi) void erpSignOut().then(() => router.replace("/login"));
+              else {
+                signOut();
+                router.replace("/login");
+              }
             }}
           >
             <LogOut /> Sign out

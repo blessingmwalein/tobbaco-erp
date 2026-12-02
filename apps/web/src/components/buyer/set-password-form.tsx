@@ -29,12 +29,15 @@ export function SetPasswordForm({
   submitLabel,
   doneTitle,
   doneText,
+  signInHref = "/buyer/login",
 }: {
   token: string | null;
   endpoint: "/auth/reset-password" | "/auth/activate";
   submitLabel: string;
   doneTitle: string;
   doneText: string;
+  /** Where "Go to sign in" leads (the ERP staff screens pass "/login"). */
+  signInHref?: string;
 }) {
   const [done, setDone] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -63,7 +66,7 @@ export function SetPasswordForm({
           </span>
         </Callout>
         <Button asChild>
-          <Link href="/buyer/login">Go to sign in</Link>
+          <Link href={signInHref}>Go to sign in</Link>
         </Button>
       </div>
     );

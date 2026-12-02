@@ -1,13 +1,17 @@
+import { isDispatchedShipmentStatus, SHORTFALL_REASON_LABELS, SHORTFALL_STATUS_LABELS } from "@tobacco/shared";
 import { Inject, Injectable } from "@nestjs/common";
-import { PDFDocument, PDFPage, PDFFont, StandardFonts, rgb, RGB } from "pdf-lib";
+import { PDFDocument, PDFPage, PDFFont, PDFImage, StandardFonts, rgb, RGB } from "pdf-lib";
+import { letterheadDetailLines, type Letterhead } from "../../common/export";
+import { LetterheadService } from "../../storage/letterhead.service";
 import { AppError } from "../../common/app-error";
 import type { RequestMeta } from "../../common/decorators";
 import type { BuyerPrincipal } from "../../common/principal";
 import { PrismaService } from "../../database/prisma.service";
 import { AuditService } from "../audit/audit.service";
-import { LedgerService, makeLedgerCtx, type ResolvedLocation } from "../ledger/ledger.service";
+import { DeckArranger } from "../ledger/deck-arranger.service";
+import { LedgerService, makeLedgerCtx } from "../ledger/ledger.service";
 import { buildBales, computeSummary } from "./reconciliation.aggregate";
-import type { ReconciliationAllocateInput, ReconciliationQuery } from "@tobacco/validation";
+import { checkCanClosePurchase, shortfallPosition, type ReconciliationAllocateInput, type ReconciliationQuery } from "@tobacco/validation";
 import type {
   PurchaseReconciliationDto,
   ReconciliationBaleDto,
@@ -23,6 +27,8 @@ export class ReconciliationService {
     @Inject(PrismaService) private readonly prisma: PrismaService,
     @Inject(AuditService) private readonly audit: AuditService,
     @Inject(LedgerService) private readonly ledger: LedgerService,
+    @Inject(LetterheadService) private readonly letterheads: LetterheadService,
+    @Inject(DeckArranger) private readonly arranger: DeckArranger,
   ) {}
 
   async list(actor: BuyerPrincipal, q: ReconciliationQuery) {
@@ -35,10 +41,10 @@ export class ReconciliationService {
       where: where as any,
       orderBy: { updatedAt: "desc" },
       take: 200,
-      include: { purchase: { include: { invoice: { select: { invoiceNumber: true, reference: true, buyerNameOnInvoice: true, company: true } }, shipments: { select: { expectedBales: true, bales: { select: { status: true } } } } } } },
+      include: { purchase: { include: { invoice: { select: { invoiceNumber: true, reference: true, buyerNameOnInvoice: true, company: true } }, shipments: { select: { status: true, expectedBales: true, bales: { select: { status: true } } } } } } },
     });
     return rows.map((r: any) => {
-      const shipments = r.purchase.shipments ?? [];
+      const shipments = (r.purchase.shipments ?? []).filter((s: any) => isDispatchedShipmentStatus(s.status ?? "IN_TRANSIT")); // a draft only reserves bales
       const totalDispatched = shipments.reduce((t: number, s: any) => t + s.expectedBales, 0);
       const totalReceived = shipments.reduce((t: number, s: any) => t + s.bales.filter((b: any) => ["RECEIVED", "ALLOCATED"].includes(b.status)).length, 0);
       const totalAllocated = shipments.reduce((t: number, s: any) => t + s.bales.filter((b: any) => b.status === "ALLOCATED").length, 0);
@@ -62,6 +68,7 @@ export class ReconciliationService {
       include: {
         invoice: { select: { id: true, reference: true, invoiceNumber: true, buyerNameOnInvoice: true, company: true, floorName: true, saleDateTo: true } },
         reconciliation: true,
+        shortfalls: { select: { id: true, baleId: true, status: true, outcome: true, reason: true, note: true, resolutionNote: true, raisedAt: true } },
         bales: { orderBy: { barcode: "asc" }, select: { id: true, barcode: true, buyerGrade: true, timbGrade: true, growerNo: true, lotNo: true, massKg: true, uscPerKg: true, usdValue: true, status: true, receivedAt: true } },
         shipments: {
           orderBy: { dispatchDate: "asc" },
@@ -82,7 +89,7 @@ export class ReconciliationService {
     const exceptions: any[] = [];
     for (const s of purchase.shipments ?? []) for (const sess of s.sessions ?? []) { scans.push(...(sess.scans ?? [])); exceptions.push(...(sess.exceptions ?? [])); }
     const summary = computeSummary(purchase, bales, scans, exceptions);
-    summary.shipmentCount = (purchase.shipments ?? []).length;
+    summary.shipmentCount = (purchase.shipments ?? []).filter((s: any) => isDispatchedShipmentStatus(s.status)).length;
     return { summary, scans, exceptions };
   }
 
@@ -113,27 +120,36 @@ export class ReconciliationService {
     };
   }
 
-  /** Close the purchase-level reconciliation. Allowed once every shipment is terminal, every purchased bale has been
-   *  dispatched and received, and no receiving exceptions remain open. */
+  /**
+   * Close the purchase-level reconciliation. Allowed once every shipment is terminal, every purchased bale has been dispatched and
+   * received — or reported missing and APPROVED as lost by a supervisor — and no receiving exceptions remain open. The rule itself is
+   * `checkCanClosePurchase` (`@tobacco/validation`); a missing bale still under investigation blocks, and says so.
+   */
   async close(actor: BuyerPrincipal, purchaseId: string, input: { reason?: string }, meta: RequestMeta) {
     return this.prisma.tenantTransaction(actor.organisationId, async (tx) => {
-      const reconciliation = await tx.purchaseReconciliation.findUnique({ where: { purchaseId }, include: { purchase: { include: { shipments: { include: { bales: true } } } } } });
+      // sessions are loaded so that open receiving exceptions really do block closing (they were never counted before)
+      const reconciliation = await tx.purchaseReconciliation.findUnique({ where: { purchaseId }, include: { purchase: { include: { shipments: { include: { bales: true, sessions: { select: { id: true } } } } } } } });
       if (!reconciliation) throw AppError.notFound("Reconciliation");
-      if (reconciliation.status === "CLOSED") throw AppError.conflict("RECONCILIATION_CLOSED", "This reconciliation is already closed");
-      if (reconciliation.status === "AWAITING_SHIPMENTS") throw AppError.conflict("AWAITING_SHIPMENTS", "Import at least one shipment before reconciling");
       const shipments = reconciliation.purchase.shipments ?? [];
-      const nonTerminal = shipments.filter((s: any) => !["CONFIRMED", "ALLOCATED", "CANCELLED"].includes(s.status));
-      if (nonTerminal.length) throw AppError.conflict("SHIPMENTS_UNRESOLVED", `Resolve ${nonTerminal.length} shipment(s) still in transit or receiving before closing`);
-      const dispatched = shipments.filter((s: any) => s.status !== "CANCELLED").reduce((t: number, s: any) => t + s.expectedBales, 0);
-      if (dispatched < reconciliation.purchase.totalBales) throw AppError.conflict("PURCHASE_NOT_FULLY_DISPATCHED", "Every purchased bale must be dispatched before the reconciliation can close");
-      const received = shipments.filter((s: any) => s.status !== "CANCELLED").reduce((t: number, s: any) => t + s.bales.filter((b: any) => ["RECEIVED", "ALLOCATED"].includes(b.status)).length, 0);
-      if (received < reconciliation.purchase.totalBales) throw AppError.conflict("PURCHASE_NOT_FULLY_RECEIVED", "Every purchased bale must be physically received before the reconciliation can close");
+      const dispatchedShipments = shipments.filter((s: any) => isDispatchedShipmentStatus(s.status));
       const sessionIds = shipments.flatMap((s: any) => (s.sessions ?? []).map((sess: any) => sess.id));
-      const openExceptions = sessionIds.length ? await tx.receivingException.count({ where: { sessionId: { in: sessionIds }, status: "OPEN" } }) : 0;
-      if (openExceptions) throw AppError.conflict("EXCEPTIONS_UNRESOLVED", "Resolve all receiving exceptions before closing the reconciliation");
+      const [openExceptions, shortfalls] = await Promise.all([
+        sessionIds.length ? tx.receivingException.count({ where: { sessionId: { in: sessionIds }, status: "OPEN" } }) : Promise.resolve(0),
+        tx.baleShortfall.findMany({ where: { purchaseId }, select: { status: true, outcome: true, shipmentId: true } }),
+      ]);
+      const verdict = checkCanClosePurchase({
+        reconciliationStatus: reconciliation.status,
+        shipmentStatuses: shipments.map((s: any) => s.status as string),
+        totalBales: reconciliation.purchase.totalBales,
+        dispatchedBales: dispatchedShipments.reduce((t: number, s: any) => t + s.expectedBales, 0),
+        receivedBales: dispatchedShipments.reduce((t: number, s: any) => t + s.bales.filter((b: any) => ["RECEIVED", "ALLOCATED"].includes(b.status)).length, 0),
+        openExceptions,
+        shortfalls: shortfallPosition(shortfalls),
+      });
+      if (!verdict.ok) throw AppError.conflict(verdict.code, verdict.message);
       const full = await this.get(actor, purchaseId);
       const updated = await tx.purchaseReconciliation.update({ where: { id: reconciliation.id }, data: { status: "CLOSED", closedById: actor.id, closedAt: new Date(), snapshot: full as any } });
-      await this.audit.record(tx, actor, { action: "reconciliation.closed", entityType: "PurchaseReconciliation", entityId: reconciliation.id, entityRef: reconciliation.purchase.reference, previous: { status: reconciliation.status }, next: { status: "CLOSED", reason: input.reason ?? null }, organisationId: actor.organisationId, reason: input.reason ?? null }, meta);
+      await this.audit.record(tx, actor, { action: "reconciliation.closed", entityType: "PurchaseReconciliation", entityId: reconciliation.id, entityRef: reconciliation.purchase.reference, previous: { status: reconciliation.status }, next: { status: "CLOSED", reason: input.reason ?? null, writtenOffBales: full.summary.missingApprovedBales }, organisationId: actor.organisationId, reason: input.reason ?? null }, meta);
       return updated;
     });
   }
@@ -148,40 +164,25 @@ export class ReconciliationService {
       if (!purchase) throw AppError.notFound("Purchase");
       const lines = purchase.shipments.flatMap((s: any) => s.bales.map((b: any) => ({ shipmentId: s.id, shipment: s, line: b, bale: b.bale }))).filter((x: any) => x.line.status === "RECEIVED") as Array<{ shipmentId: string; shipment: any; line: any; bale: any }>;
       if (!lines.length) throw AppError.conflict("NOTHING_TO_ALLOCATE", "All received bales have already been allocated to storage");
-      const warehouse = await tx.warehouse.findUnique({ where: { id: input.warehouseId }, include: { bays: { where: { id: input.bayId, active: true }, include: { rows: { where: { active: true }, orderBy: { code: "asc" } } } } } });
-      const bay = warehouse?.bays[0];
-      if (!warehouse || !bay || warehouse.kind !== "STANDARD") throw AppError.unprocessable("INVALID_LOCATION", "Select an active standard warehouse and bay");
-      const startIndex = bay.rows.findIndex((row) => row.id === input.startingRowId);
-      if (startIndex < 0) throw AppError.unprocessable("INVALID_LOCATION", "Select a starting row in the chosen bay");
-      const rows = bay.rows.slice(startIndex);
+      // Bales that have no deck yet are arranged by grade (one grade per deck, the next deck when one is full); those already on a deck
+      // stay where they are. Either way every received line is now allocated.
       const ctx = makeLedgerCtx(tx, actor);
-      const assignments: Array<{ baleId: string; rowId: string; lineId: string; shipmentId: string }> = [];
-      let baleIndex = 0;
-      for (const row of rows) {
-        const occupied = await tx.bale.count({ where: { currentRowId: row.id, status: "IN_STOCK" } });
-        const capacity = row.capacityBales ? Math.max(0, row.capacityBales - occupied) : lines.length;
-        for (let slot = 0; slot < capacity && baleIndex < lines.length; slot += 1) {
-          const target = lines[baleIndex++]!;
-          assignments.push({ baleId: target.bale.id, rowId: row.id, lineId: target.line.id, shipmentId: target.shipmentId });
-        }
-        if (baleIndex === lines.length) break;
-      }
-      if (assignments.length !== lines.length) throw AppError.conflict("INSUFFICIENT_ROW_CAPACITY", "The selected starting row does not have enough capacity for the received bales");
-      for (const assignment of assignments) {
-        const location: ResolvedLocation = { warehouseId: warehouse.id, bayId: bay.id, rowId: assignment.rowId, kind: "STANDARD", label: `${warehouse.name} › ${bay.code} › ${rows.find((r) => r.id === assignment.rowId)!.code}` };
-        await this.ledger.place(ctx, assignment.baleId, location, { reason: "Reconciliation storage allocation", ref: { type: "RECEIVING_SESSION", id: reconciliation.id, label: reconciliation.purchaseId } });
-        await tx.buyerShipmentBale.update({ where: { id: assignment.lineId }, data: { status: "ALLOCATED", allocatedAt: new Date() } });
-      }
+      const unplaced = lines.filter((x) => x.bale.status === "IN_STOCK" && !x.bale.currentRowId).map((x) => ({ id: x.bale.id as string, barcode: x.bale.barcode as string, buyerGrade: (x.bale.buyerGrade ?? null) as string | null }));
+      const placements = await this.arranger.arrange(ctx, unplaced, { warehouseId: input.warehouseId, bayId: input.bayId, startingRowId: input.startingRowId, ref: { type: "RECEIVING_SESSION", id: reconciliation.id, label: reconciliation.purchaseId }, reason: "Reconciliation storage allocation" });
+      for (const line of lines) await tx.buyerShipmentBale.update({ where: { id: line.line.id }, data: { status: "ALLOCATED", allocatedAt: new Date() } });
       // Advance shipment + purchase progress.
       for (const shipment of purchase.shipments) {
         const all = await tx.buyerShipmentBale.count({ where: { shipmentId: shipment.id } });
         const allocated = await tx.buyerShipmentBale.count({ where: { shipmentId: shipment.id, status: "ALLOCATED" } });
         if (all > 0 && allocated === all) await tx.buyerShipment.update({ where: { id: shipment.id }, data: { status: "ALLOCATED", allocatedAt: new Date() } });
       }
-      const totalAllocated = await tx.buyerShipmentBale.count({ where: { shipment: { purchaseId }, status: "ALLOCATED" } });
-      await tx.purchase.update({ where: { id: purchaseId }, data: { receivingStatus: totalAllocated === purchase.totalBales ? "COMPLETE" : "PARTIALLY_RECEIVED" } });
-      await this.audit.record(tx, actor, { action: "reconciliation.allocated", entityType: "PurchaseReconciliation", entityId: reconciliation.id, entityRef: purchase.reference, next: { allocatedBales: assignments.length, warehouseId: warehouse.id, bayId: bay.id, startingRowId: input.startingRowId }, organisationId: actor.organisationId }, meta);
-      return { allocatedBales: assignments.length, purchaseId };
+      const [totalAllocated, writtenOff] = await Promise.all([
+        tx.buyerShipmentBale.count({ where: { shipment: { purchaseId }, status: "ALLOCATED" } }),
+        tx.baleShortfall.count({ where: { purchaseId, status: "APPROVED", outcome: "LOST" } }),
+      ]);
+      await tx.purchase.update({ where: { id: purchaseId }, data: { receivingStatus: totalAllocated + writtenOff === purchase.totalBales ? "COMPLETE" : "PARTIALLY_RECEIVED" } });
+      await this.audit.record(tx, actor, { action: "reconciliation.allocated", entityType: "PurchaseReconciliation", entityId: reconciliation.id, entityRef: purchase.reference, next: { allocatedBales: lines.length, arrangedOnDecks: placements.length, warehouseId: input.warehouseId, bayId: input.bayId ?? null, startingRowId: input.startingRowId ?? null }, organisationId: actor.organisationId }, meta);
+      return { allocatedBales: lines.length, arrangedOnDecks: placements.length, purchaseId };
     });
   }
 
@@ -197,7 +198,16 @@ export class ReconciliationService {
       expectedBales: s.expectedBales, receivedBales: (s.bales ?? []).filter((b: any) => ["RECEIVED", "ALLOCATED"].includes(b.status)).length,
       allocatedBales: (s.bales ?? []).filter((b: any) => b.status === "ALLOCATED").length, status: s.status,
     }));
-    const missing = bales.filter((b) => b.discrepancy === "Flagged missing").map((b) => ({ barcode: b.barcode, growerNo: b.growerNo, lotNo: b.lotNo, massKg: b.massKg }));
+    const shortfallById = new Map((purchase.shortfalls ?? []).map((f: any) => [f.id, f]));
+    const missing = bales.filter((b) => b.shortfall !== null || b.discrepancy === "Flagged missing").map((b) => {
+      const f: any = b.shortfall ? shortfallById.get(b.shortfall.id) : null;
+      return {
+        barcode: b.barcode, growerNo: b.growerNo, lotNo: b.lotNo, massKg: b.massKg,
+        reason: b.shortfall ? SHORTFALL_REASON_LABELS[b.shortfall.reason] : null,
+        status: b.shortfall ? (b.shortfall.status === "APPROVED" ? `Approved: ${b.shortfall.outcome === "LOST" ? "lost" : "found"}` : SHORTFALL_STATUS_LABELS[b.shortfall.status]) : "Flagged missing",
+        note: f?.note ?? null, resolution: f?.resolutionNote ?? null,
+      };
+    });
     const unexpected = scans.filter((sc: any) => sc.result === "UNEXPECTED" || sc.result === "WRONG_BUYER" || sc.result === "WRONG_PURCHASE").map((sc: any) => ({ barcode: sc.barcode, note: sc.result }));
     const duplicates = scans.filter((sc: any) => sc.result === "DUPLICATE_SCAN").map((sc: any) => ({ barcode: sc.barcode, note: "Duplicate scan" }));
     const openEx = exceptions.filter((e: any) => e.status === "OPEN").map((e: any) => ({ id: e.id, barcode: e.barcode, kind: e.kind, explanation: e.explanation }));
@@ -214,7 +224,7 @@ export class ReconciliationService {
     const base = `reconciliation-${report.purchase.reference}`;
     if (format === "json") return { data: Buffer.from(JSON.stringify(report, null, 2), "utf8"), filename: `${base}.json`, mimeType: "application/json" };
     if (format === "csv") return { data: this.buildCsv(report), filename: `${base}.csv`, mimeType: "text/csv" };
-    return { data: await this.buildPdf(report), filename: `${base}.pdf`, mimeType: "application/pdf" };
+    return { data: await this.buildPdf(report, await this.letterheads.forBuyer(actor)), filename: `${base}.pdf`, mimeType: "application/pdf" };
   }
 
   private buildCsv(report: ReconciliationReportDto): Buffer {
@@ -228,7 +238,7 @@ export class ReconciliationService {
     return Buffer.from(lines.join("\n"), "utf8");
   }
 
-  private async buildPdf(report: ReconciliationReportDto): Promise<Buffer> {
+  private async buildPdf(report: ReconciliationReportDto, letterhead: Letterhead): Promise<Buffer> {
     const pdf = await PDFDocument.create();
     const font = await pdf.embedFont(StandardFonts.Helvetica);
     const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
@@ -276,6 +286,8 @@ export class ReconciliationService {
     const rect = (rx: number, ry: number, rw: number, rh: number, fill: RGB, stroke?: RGB) => {
       page.drawRectangle({ x: rx, y: ry, width: rw, height: rh, color: fill, ...(stroke ? { borderColor: stroke, borderWidth: 0.4 } : {}) });
     };
+
+    const picture = (image: PDFImage, px: number, py: number, pw: number, ph: number) => page.drawImage(image, { x: px, y: py, width: pw, height: ph });
 
     const pill = (label: string, px: number, py: number, colour: RGB) => {
       const pw = font.widthOfTextAtSize(label, 7) + 8;
@@ -383,22 +395,41 @@ export class ReconciliationService {
       return C_MUTED;
     };
     const fmtLifecycle = (lc: string) => lc.replace(/_/g, " ");
+    /** Table cells do not wrap: cut a long note so it never runs into the next column. */
+    const clip = (t: string, max: number) => (t.length > max ? `${t.slice(0, max - 3)}...` : t);
     const fmtStatus    = (st: string) => st.replace(/_/g, " ");
 
     // ════════════════════════════════════════════════════════════════════════
     // PAGE 1 — Cover header
     // ════════════════════════════════════════════════════════════════════════
-    rect(0, H - 70, W, 70, C_HEAD_BG);
-    text("PURCHASE RECONCILIATION REPORT", ML, H - 26, 18, bold, C_HEAD_FG);
-    text(`Generated ${new Date(report.generatedAt).toLocaleString("en-ZA", { dateStyle: "medium", timeStyle: "short" })}`, ML, H - 44, 9, font, rgb(0.75, 0.80, 0.90));
-    // right-side: status pill
-    const recStatus = report.summary.openExceptions > 0 || report.summary.missingBales > 0 ? "DISCREPANCIES" : report.summary.outstandingBales > 0 ? "IN PROGRESS" : "COMPLETE";
-    const recColour = recStatus === "COMPLETE" ? C_PILL_OK : recStatus === "IN PROGRESS" ? C_PILL_WN : C_PILL_NG;
+    // Letterhead: the company's logo, name, address, contact and tax number, then the report title and its verdict.
+    const lhLines = letterheadDetailLines(letterhead);
+    const bandH = Math.max(84, 46 + lhLines.length * 10);
+    rect(0, H - bandH, W, bandH, C_HEAD_BG);
+    let titleX = ML;
+    if (letterhead.logo) {
+      try {
+        const image = letterhead.logo.format === "png" ? await pdf.embedPng(letterhead.logo.data) : await pdf.embedJpg(letterhead.logo.data);
+        const k = Math.min(44 / image.width, 44 / image.height);
+        rect(ML, H - bandH / 2 - 26, 52, 52, C_HEAD_FG);
+        picture(image, ML + 26 - (image.width * k) / 2, H - bandH / 2 - (image.height * k) / 2, image.width * k, image.height * k);
+        titleX = ML + 62;
+      } catch { /* a logo that cannot be read is simply not printed */ }
+    }
+    text("PURCHASE RECONCILIATION REPORT", titleX, H - 28, 18, bold, C_HEAD_FG);
+    text(`Generated ${new Date(report.generatedAt).toLocaleString("en-ZA", { dateStyle: "medium", timeStyle: "short" })}`, titleX, H - 44, 9, font, rgb(0.75, 0.80, 0.90));
+    // verdict pill: still-to-approve missing bales or open exceptions are discrepancies; an approved shortfall is its own state
+    const recStatus = report.summary.openExceptions > 0 || report.summary.missingPendingBales > 0 ? "DISCREPANCIES" : report.summary.missingApprovedBales > 0 ? "SHORTFALL APPROVED" : report.summary.outstandingBales > 0 ? "IN PROGRESS" : "COMPLETE";
+    const recColour = recStatus === "COMPLETE" ? C_PILL_OK : recStatus === "DISCREPANCIES" ? C_PILL_NG : C_PILL_WN;
     const sPillW = font.widthOfTextAtSize(recStatus, 9) + 20;
-    rect(W - MR - sPillW, H - 50, sPillW, 20, recColour);
-    text(recStatus, W - MR - sPillW + 10, H - 44, 9, bold, C_HEAD_FG);
+    rect(titleX, H - 76, sPillW, 20, recColour);
+    text(recStatus, titleX + 10, H - 70, 9, bold, C_HEAD_FG);
+    // company letterhead, right-aligned
+    const right = (t: string, ty: number, size: number, f: PDFFont, colour: RGB) => text(t, W - MR - f.widthOfTextAtSize(t, size), ty, size, f, colour);
+    right(letterhead.name, H - 28, 12, bold, C_HEAD_FG);
+    lhLines.forEach((line, i) => right(line, H - 41 - i * 10, 7.5, font, rgb(0.75, 0.80, 0.90)));
 
-    y = H - 70 - 18;
+    y = H - bandH - 18;
 
     // ── Purchase details bar ────────────────────────────────────────────────
     const p = report.purchase;
@@ -521,8 +552,8 @@ export class ReconciliationService {
         text("MISSING BALES", ML, y, 7.5, bold, C_PILL_NG);
         y -= 10;
         drawTable(
-          [{ header: "Barcode", width: 100 }, { header: "Grower", width: 80 }, { header: "Lot", width: 55 }, { header: "Mass (kg)", width: 70, align: "right" }],
-          disc.missing.map((m) => [m.barcode, m.growerNo, m.lotNo, m.massKg]),
+          [{ header: "Barcode", width: 84 }, { header: "Grower", width: 62 }, { header: "Lot", width: 36 }, { header: "Mass (kg)", width: 56, align: "right" }, { header: "Reason", width: 84 }, { header: "Status", width: 100 }, { header: "Where it went / why", width: 348 }],
+          disc.missing.map((m) => [m.barcode, m.growerNo, m.lotNo, m.massKg, m.reason ?? "-", m.status ?? "-", clip([m.note, m.resolution].filter(Boolean).join(" | ") || "-", 84)]),
           15,
         );
       }

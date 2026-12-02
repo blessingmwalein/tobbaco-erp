@@ -16,12 +16,26 @@ export const BUYER_PERMISSION_GROUPS = [
     ],
   },
   {
+    group: "Shipments",
+    permissions: [
+      ["buyer.shipments.manage", "Create, edit, dispatch, cancel and export shipments"],
+      ["buyer.shipments.scan", "Scan bales onto a shipment's truck"],
+    ],
+  },
+  {
     group: "Receiving",
     permissions: [
       ["buyer.receiving.view", "View receiving sessions and reconciliation"],
       ["buyer.receiving.scan", "Run receiving sessions: scan, assign locations, confirm"],
       ["buyer.receiving.exceptions", "Flag exceptions and record explanations"],
       ["buyer.receiving.correct", "Authorise corrections to a received bale"],
+    ],
+  },
+  {
+    group: "Missing bales",
+    permissions: [
+      ["buyer.shortfall.investigate", "Investigate missing bales: record where they went and why, and mark them found or lost"],
+      ["buyer.shortfall.approve", "Approve a resolved missing-bale investigation so the purchase can close"],
     ],
   },
   {
@@ -39,6 +53,14 @@ export const BUYER_PERMISSION_GROUPS = [
       ["buyer.processing.companies", "Manage processing companies"],
       ["buyer.dispatch.create", "Dispatch bales to a processing company"],
       ["buyer.returns.receive", "Receive processed tobacco and reconcile returns"],
+    ],
+  },
+  {
+    group: "Factory blends",
+    permissions: [
+      ["buyer.blend.manage", "Create and edit blends, submit them for approval, print the picking instructions and cancel a blend"],
+      ["buyer.blend.approve", "Approve a blend (this reserves the bales), send it back, and swap a reserved bale"],
+      ["buyer.blend.collect", "Scan the reserved bales to confirm collection and dispatch the blend to the factory"],
     ],
   },
   {

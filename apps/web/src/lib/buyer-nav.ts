@@ -4,15 +4,22 @@ import {
   Building2,
   ClipboardCheck,
   ClipboardList,
+  Factory,
   FileDown,
+  FileText,
   History,
+  Layers,
   LayoutDashboard,
+  PackageOpen,
   PackageSearch,
   Receipt,
+  Route,
   ScanBarcode,
+  SearchX,
   Settings,
   Truck,
   UserCog,
+  Warehouse,
   ArrowLeftRight,
   type LucideIcon,
 } from "lucide-react";
@@ -32,9 +39,10 @@ export interface BuyerNavGroup {
   items: BuyerNavItem[];
 }
 
-/** Buyer Portal navigation — restructured to mirror the business workflow:
- * Flow Disk import → invoice → purchase register → shipment import → in-transit → arrival → bale receiving →
- * purchase-level reconciliation → reconciliation report → warehouse allocation → inventory & traceability. */
+/** Buyer Portal navigation — mirrors the business workflow, in the client's own words:
+ * Flow Disk import → invoice → purchase register → Dispatch To Warehouse (clerk creates and loads the shipment) → In Transit →
+ * Dry Stock Management (receive, arrange bales on decks by grade) → reconciliation → inventory & traceability →
+ * Dispatch to Factory → Processed Warehouses (cartons). */
 export const BUYER_NAV_GROUPS: BuyerNavGroup[] = [
   {
     label: "Overview",
@@ -51,17 +59,31 @@ export const BUYER_NAV_GROUPS: BuyerNavGroup[] = [
   {
     label: "Operations",
     items: [
-      { label: "Invoice Shipments", href: "/buyer/shipments", icon: Truck, permission: "buyer.receiving.view", keywords: "shipment json dispatch truck arrival" },
-      { label: "Bales Receiving", href: "/buyer/receiving", icon: ScanBarcode, permission: "buyer.receiving.view", keywords: "scan receive" },
+      { label: "Dispatch To Warehouse", href: "/buyer/shipments", icon: Truck, permission: "buyer.receiving.view", keywords: "shipment dispatch truck driver load scan arrival" },
+      { label: "In Transit", href: "/buyer/shipments/in-transit", icon: Route, permission: "buyer.receiving.view", keywords: "on the road trucks shipments overdue" },
+      { label: "Dry Stock Management", href: "/buyer/receiving", icon: ScanBarcode, permission: "buyer.receiving.view", keywords: "receiving scan receive bales decks pallets grades" },
       { label: "Receiving Reconciliation", href: "/buyer/reconciliation", icon: ClipboardCheck, permission: "buyer.receiving.view", keywords: "purchase reconcile close report" },
+      { label: "Missing Bales", href: "/buyer/reconciliation/missing", icon: SearchX, permission: "buyer.receiving.view", keywords: "lost shortfall investigate approve not received not dispatched in transit" },
     ],
   },
   {
     label: "Inventory",
     items: [
       { label: "Warehouse Inventory", href: "/buyer/inventory", icon: Boxes, permission: "buyer.warehouse.view", keywords: "stock bales" },
+      { label: "Decks & Pallets", href: "/buyer/warehouses/decks", icon: Layers, permission: "buyer.warehouse.view", keywords: "deck pallet grade bay capacity arrange" },
       { label: "Warehouse Movements", href: "/buyer/movements", icon: ArrowLeftRight, permission: "buyer.warehouse.view", keywords: "transfer move ledger" },
       { label: "Bale Traceability", href: "/buyer/traceability", icon: PackageSearch, permission: "buyer.traceability.view", keywords: "timeline history barcode" },
+    ],
+  },
+  {
+    label: "Factory",
+    items: [
+      { label: "Dispatch to Factory", href: "/buyer/processing/blends", icon: Factory, permission: "buyer.processing.view", keywords: "processing blend recipe grade picking instructions send bales factory" },
+      { label: "Dispatch History", href: "/buyer/processing/dispatches", icon: FileText, permission: "buyer.processing.view", keywords: "factory dispatch note sent" },
+      { label: "Processing Companies", href: "/buyer/processing/companies", icon: Building2, permission: "buyer.processing.view", keywords: "factory processor company" },
+      { label: "Processed Tobacco Received", href: "/buyer/processing/receipts", icon: PackageOpen, permission: "buyer.processing.view", keywords: "cartons returned back from factory receive labels scan" },
+      { label: "Processing Reconciliation", href: "/buyer/processing/reconciliation", icon: ClipboardCheck, permission: "buyer.processing.view", keywords: "sent returned loss yield mass cartons close dispatch" },
+      { label: "Processed Warehouses", href: "/buyer/processing/warehouses", icon: Warehouse, permission: "buyer.processing.view", keywords: "cartons processed tobacco stock" },
     ],
   },
   {
@@ -70,6 +92,7 @@ export const BUYER_NAV_GROUPS: BuyerNavGroup[] = [
       { label: "Purchase Reports", href: "/buyer/reports/purchases", icon: BarChart3, permission: "buyer.reports.view" },
       { label: "Receiving Reports", href: "/buyer/reports/receiving", icon: BarChart3, permission: "buyer.reports.view" },
       { label: "Inventory Reports", href: "/buyer/reports/inventory", icon: BarChart3, permission: "buyer.reports.view" },
+      { label: "Processing Reports", href: "/buyer/reports/processing", icon: BarChart3, permission: "buyer.reports.view" },
     ],
   },
   {
@@ -87,7 +110,7 @@ export const BUYER_NAV_ITEMS: BuyerNavItem[] = BUYER_NAV_GROUPS.flatMap((g) => g
 
 /**
  * Active when the path is the item or inside it — but a more specific sibling wins
- * (e.g. /buyer/receiving/reconciliation highlights "Receiving Reconciliation", not "Bale Receiving").
+ * (e.g. /buyer/shipments/in-transit highlights "In Transit", not "Dispatch To Warehouse").
  */
 export function isBuyerNavActive(pathname: string, href: string): boolean {
   const within = (base: string) => pathname === base || pathname.startsWith(`${base}/`);

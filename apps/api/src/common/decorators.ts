@@ -1,11 +1,12 @@
 import { ExecutionContext, SetMetadata, createParamDecorator } from "@nestjs/common";
-import type { BuyerPermission } from "@tobacco/shared";
+import type { BuyerPermission, Permission } from "@tobacco/shared";
 import { AppError } from "./app-error";
 import type { AppRequest, BuyerPrincipal, Principal, StaffPrincipal } from "./principal";
 
 export const IS_PUBLIC_KEY = "auth:public";
 export const PRINCIPAL_TYPE_KEY = "auth:principalType";
 export const BUYER_PERMISSIONS_KEY = "auth:buyerPermissions";
+export const STAFF_PERMISSIONS_KEY = "auth:staffPermissions";
 
 /** No authentication required (login, password reset, health). */
 export const Public = () => SetMetadata(IS_PUBLIC_KEY, true);
@@ -21,6 +22,16 @@ export const BuyerOnly = () => SetMetadata(PRINCIPAL_TYPE_KEY, "BUYER");
 export const RequireBuyerPermission = (...permissions: BuyerPermission[]) => (target: object, key?: string | symbol, descriptor?: PropertyDescriptor) => {
   SetMetadata(PRINCIPAL_TYPE_KEY, "BUYER")(target, key as string, descriptor as PropertyDescriptor);
   SetMetadata(BUYER_PERMISSIONS_KEY, permissions)(target, key as string, descriptor as PropertyDescriptor);
+};
+
+/**
+ * ERP staff only, and ALL listed permissions are required (the permission keys of packages/shared/src/permissions.ts).
+ * Enforced server-side by the global AuthGuard against the permissions reloaded from the database for this request.
+ * Usage: @RequireStaffPermission("admin.users")
+ */
+export const RequireStaffPermission = (...permissions: Permission[]) => (target: object, key?: string | symbol, descriptor?: PropertyDescriptor) => {
+  SetMetadata(PRINCIPAL_TYPE_KEY, "STAFF")(target, key as string, descriptor as PropertyDescriptor);
+  SetMetadata(STAFF_PERMISSIONS_KEY, permissions)(target, key as string, descriptor as PropertyDescriptor);
 };
 
 const principalOf = (ctx: ExecutionContext): Principal | undefined => ctx.switchToHttp().getRequest<AppRequest>().principal;

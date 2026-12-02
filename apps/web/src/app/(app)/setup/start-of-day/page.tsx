@@ -25,9 +25,9 @@ import { MESSAGES, formatDateTime, formatRate, longDate, type StartOfDay } from 
 import { startOfDayFormSchema, validateStartOfDayPrerequisites, type StartOfDayForm } from "@tobacco/validation";
 import { StatusBadge } from "@/components/domain/status-badge";
 import { PermissionButton } from "@/lib/permissions";
-import { useAction, useDb, useDbQuery } from "@/mock/hooks";
+import { useDb, useDbQuery } from "@/mock/hooks";
 import { userName } from "@/mock/ctx";
-import { postStartOfDay } from "@/mock/domain/daily-setup";
+import { usePostStartOfDay } from "@/erp/hooks/setup";
 
 type Row = StartOfDay & { createdByName: string };
 
@@ -39,7 +39,7 @@ export default function StartOfDayPage() {
   const [confirm, setConfirm] = useState<StartOfDayForm | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
-  const { run, isPending } = useAction(postStartOfDay, { silent: true });
+  const { run, isPending } = usePostStartOfDay( { silent: true });
 
   const form = useForm<StartOfDayForm>({
     resolver: zodResolver(startOfDayFormSchema),

@@ -1,6 +1,6 @@
 # ADR-0002 — Mock layer with a clean swap path to the backend
 
-- **Status:** Accepted
+- **Status:** Accepted — the "service interface" layer was never built and is superseded by ADR-0011 (switch + hydration bridge)
 - **Date:** 2026-11-09
 
 ## Context

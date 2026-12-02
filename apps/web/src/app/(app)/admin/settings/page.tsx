@@ -28,8 +28,9 @@ import { longDate, type Settings } from "@tobacco/shared";
 import { settingsFormSchema, type SettingsForm } from "@/components/admin/schemas";
 import { RequirePermission } from "@/components/page-guard";
 import { PermissionButton } from "@/lib/permissions";
-import { useAction, useDbQuery } from "@/mock/hooks";
-import { APPROVABLE_ACTIONS, pickEditable, resetSettings, saveSettings } from "@/mock/domain/admin";
+import { useDbQuery } from "@/mock/hooks";
+import { useResetSettings, useSaveSettings } from "@/erp/hooks/admin";
+import { APPROVABLE_ACTIONS, pickEditable } from "@/mock/domain/admin";
 
 function WithBadge({ children, badge }: { children: React.ReactNode; badge?: React.ReactNode }) {
   return (
@@ -43,7 +44,7 @@ function WithBadge({ children, badge }: { children: React.ReactNode; badge?: Rea
 export default function SettingsPage() {
   const { data: settings, isLoading } = useDbQuery(["admin", "settings"], (db) => db.settings);
   const [confirmReset, setConfirmReset] = useState(false);
-  const reset = useAction(resetSettings, { success: "Settings reset to the documented defaults" });
+  const reset = useResetSettings({ success: "Settings reset to the documented defaults" });
   const editableKey = settings ? JSON.stringify(pickEditable(settings)) : "";
 
   return (
@@ -80,7 +81,7 @@ function SettingsFormBody({ settings }: { settings: Settings }) {
   const s = pickEditable(settings);
   const [approvals, setApprovals] = useState<string[]>(s.approvalRequiredFor);
   const [error, setError] = useState<string | null>(null);
-  const save = useAction(saveSettings, { silent: true, success: "Settings saved" });
+  const save = useSaveSettings({ silent: true, success: "Settings saved" });
 
   const form = useForm<SettingsForm>({
     resolver: zodResolver(settingsFormSchema),

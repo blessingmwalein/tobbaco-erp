@@ -35,7 +35,7 @@ export const purchaseShipmentReceived: ReportRunner = async ({ db, filters: f, p
 
   // Dispatched: the shipment manifests the floor sent (cancelled ones excluded).
   const shipments = await inChunks(ids, 2000, (chunk) =>
-    db.buyerShipment.findMany({ where: { purchaseId: { in: chunk }, status: { not: "CANCELLED" } }, select: { id: true, purchaseId: true, expectedBales: true, expectedMassKg: true } }),
+    db.buyerShipment.findMany({ where: { purchaseId: { in: chunk }, status: { notIn: ["CANCELLED", "DRAFT"] } }, select: { id: true, purchaseId: true, expectedBales: true, expectedMassKg: true } }),
   );
   const purchaseOfShipment = new Map(shipments.map((s) => [s.id, s.purchaseId]));
 
@@ -168,7 +168,8 @@ export const shipmentRegister: ReportRunner = async ({ db, filters: f, paging, s
   const dispatchDate = dateColumnRange(f.from, f.to);
   const where: Prisma.BuyerShipmentWhereInput = {
     ...(dispatchDate ? { dispatchDate } : {}),
-    ...(f.status ? { status: f.status as BuyerShipmentStatus } : {}),
+    // A shipment still being loaded is not yet a dispatched shipment: the register shows it only when asked for by status.
+    ...(f.status ? { status: f.status as BuyerShipmentStatus } : { status: { not: "DRAFT" as BuyerShipmentStatus } }),
     ...(f.warehouseId ? { destinationWarehouseId: f.warehouseId } : {}),
     ...(f.purchaseId ? { purchaseId: f.purchaseId } : {}),
     ...(f.search
@@ -322,7 +323,7 @@ export const baleDiscrepancies: ReportRunner = async ({ db, filters: f, paging, 
     ? await db.buyerShipmentBale.findMany({
         where: {
           status: { in: ["EXPECTED", "MISSING"] },
-          shipment: { is: { status: { not: "CANCELLED" }, ...(dispatchDay ? { dispatchDate: dispatchDay } : {}), ...(f.purchaseId ? { purchaseId: f.purchaseId } : {}) } },
+          shipment: { is: { status: { notIn: ["CANCELLED", "DRAFT"] }, ...(dispatchDay ? { dispatchDate: dispatchDay } : {}), ...(f.purchaseId ? { purchaseId: f.purchaseId } : {}) } },
           ...(f.search ? { OR: [{ bale: { is: { barcode: { contains: f.search } } } }, { shipment: { is: { reference: contains(f.search) } } }] } : {}),
         },
         select: {

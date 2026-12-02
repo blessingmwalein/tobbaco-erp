@@ -2,10 +2,10 @@
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { ArrowLeft, Truck } from "lucide-react";
+import { ArrowLeft, Plus, Truck } from "lucide-react";
 import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@tobacco/ui";
 import { RequireBuyerPermission } from "@/components/buyer/require-buyer-session";
-import { useBuyerQuery } from "@/lib/api";
+import { useBuyerCan, useBuyerQuery } from "@/lib/api";
 import { DataTableCard, PageIntro, QueryState } from "../../_components/buyer-data";
 
 type Bale = {
@@ -65,21 +65,23 @@ type Purchase = {
 };
 
 const lifecycleTone = (l: string): "neutral" | "warning" | "success" | "danger" =>
-  l === "ALLOCATED" ? "success" : l === "RECEIVED" ? "success" : l === "ARRIVED_NOT_RECEIVED" ? "warning" : l === "IN_TRANSIT" ? "warning" : "neutral";
+  l === "ALLOCATED" ? "success" : l === "RECEIVED" ? "success" : l === "ARRIVED_NOT_RECEIVED" ? "warning" : l === "IN_TRANSIT" ? "warning" : l === "WRITTEN_OFF" ? "danger" : "neutral";
 const lifecycleLabel: Record<string, string> = {
   NOT_DISPATCHED: "Not dispatched",
   IN_TRANSIT: "In transit",
   ARRIVED_NOT_RECEIVED: "Arrived · not received",
   RECEIVED: "Received",
   ALLOCATED: "Allocated to storage",
+  WRITTEN_OFF: "Written off · missing",
 };
 
 export default function PurchaseDetailPage() {
   const { id } = useParams<{ id: string }>();
   const query = useBuyerQuery<Purchase>(`/buyer/purchases/${id}`, undefined, { key: ["purchase", id] });
+  const canCreateShipment = useBuyerCan()("buyer.shipments.manage");
 
   return <RequireBuyerPermission permission="buyer.purchases.view">
-    <PageIntro title="Purchase details" description="Review the original purchase, its shipment delivery progress and the complete bale lifecycle." actions={<Button asChild variant="secondary"><Link href="/buyer/purchases"><ArrowLeft /> Back to purchases</Link></Button>} />
+    <PageIntro title="Purchase details" description="Review the original purchase, its shipment delivery progress and the complete bale lifecycle." actions={<div className="flex flex-wrap gap-2">{canCreateShipment && (query.data?.notYetDispatchedBales ?? 0) > 0 ? <Button asChild><Link href={`/buyer/shipments/new?purchaseId=${id}`}><Plus /> Create shipment</Link></Button> : null}<Button asChild variant="secondary"><Link href="/buyer/purchases"><ArrowLeft /> Back to purchases</Link></Button></div>} />
     <QueryState isLoading={query.isLoading} isError={query.isError} error={query.error} onRetry={() => void query.refetch()} empty={!query.data}>
       {query.data ? <PurchaseContent purchase={query.data} /> : null}
     </QueryState>
@@ -112,7 +114,7 @@ function PurchaseContent({ purchase }: { purchase: Purchase }) {
       <CardHeader><CardTitle>Associated shipments</CardTitle><CardDescription>{purchase.shipments.length} shipment(s) make up this purchase. Never treat the purchase as fully received until every bale is accounted for.</CardDescription></CardHeader>
       <Table aria-label="Associated shipments">
         <TableHeader><TableRow><TableHead>Shipment</TableHead><TableHead>Dispatch date</TableHead><TableHead>Truck</TableHead><TableHead>Driver</TableHead><TableHead>Destination</TableHead><TableHead>Expected</TableHead><TableHead>Received</TableHead><TableHead>Allocated</TableHead><TableHead>Status</TableHead></TableRow></TableHeader>
-        <TableBody>{purchase.shipments.length ? purchase.shipments.map((s) => <TableRow key={s.id}><TableCell className="font-medium">{s.reference}</TableCell><TableCell>{s.dispatchDate}</TableCell><TableCell>{s.truckRegistration}</TableCell><TableCell>{s.driverName}</TableCell><TableCell>{s.destinationWarehouse?.name ?? "—"}</TableCell><TableCell>{s.expectedBales}</TableCell><TableCell>{s.receivedBales}</TableCell><TableCell>{s.allocatedBales}</TableCell><TableCell><Badge tone={s.status === "ALLOCATED" ? "success" : s.status === "CONFIRMED" ? "success" : s.status === "IN_TRANSIT" ? "warning" : "neutral"}>{s.status.replaceAll("_", " ")}</Badge></TableCell></TableRow>) : <TableRow><TableCell colSpan={9} className="text-center text-muted-foreground">No shipments imported yet. Use Invoice Shipments to import a shipment JSON for this purchase.</TableCell></TableRow>}</TableBody>
+        <TableBody>{purchase.shipments.length ? purchase.shipments.map((s) => <TableRow key={s.id}><TableCell className="font-medium">{s.reference}</TableCell><TableCell>{s.dispatchDate}</TableCell><TableCell>{s.truckRegistration}</TableCell><TableCell>{s.driverName}</TableCell><TableCell>{s.destinationWarehouse?.name ?? "—"}</TableCell><TableCell>{s.expectedBales}</TableCell><TableCell>{s.receivedBales}</TableCell><TableCell>{s.allocatedBales}</TableCell><TableCell><Badge tone={s.status === "ALLOCATED" ? "success" : s.status === "CONFIRMED" ? "success" : s.status === "IN_TRANSIT" ? "warning" : "neutral"}>{s.status === "DRAFT" ? "Loading" : s.status.replaceAll("_", " ")}</Badge></TableCell></TableRow>) : <TableRow><TableCell colSpan={9} className="text-center text-muted-foreground">No shipments yet. Create a shipment, then scan this purchase’s bales onto the truck.</TableCell></TableRow>}</TableBody>
       </Table>
     </DataTableCard>
 

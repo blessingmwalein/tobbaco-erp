@@ -2,6 +2,7 @@ import type { Type } from "@nestjs/common";
 import { AuditViewModule } from "./audit-view/audit-view.module";
 import { BuyerAdminModule } from "./buyer-admin/buyer-admin.module";
 import { DashboardModule } from "./dashboard/dashboard.module";
+import { ErpModule } from "./erp/erp.module";
 import { FlowdiskModule } from "./flowdisk/flowdisk.module";
 import { LedgerModule } from "./ledger/ledger.module";
 import { MovementsModule } from "./movements/movements.module";
@@ -22,6 +23,7 @@ import { ShipmentsModule } from "./shipments/shipments.module";
  */
 export const FEATURE_MODULES: Type<unknown>[] = [
   StaffModule,
+  ErpModule, // Internal ERP: identity & RBAC, settings, reference data, audit (/api/v1/erp/**)
   LedgerModule,
   BuyerAdminModule, // Stage 1: buyer organisations + users (staff + buyer-admin endpoints), company profile
   DashboardModule, // Stage 1: dashboard aggregates

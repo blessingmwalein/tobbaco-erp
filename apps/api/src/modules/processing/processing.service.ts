@@ -7,7 +7,7 @@ import { formatReference, nextSequence } from "../../common/reference";
 import type { RequestMeta } from "../../common/decorators";
 import { orderBy, pageArgs, toPage } from "../../common/pagination";
 import type { BuyerPrincipal } from "../../common/principal";
-import { PrismaService } from "../../database/prisma.service";
+import { PrismaService, type TenantTx } from "../../database/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import { LedgerService, makeLedgerCtx } from "../ledger/ledger.service";
 import { DocumentsService } from "../../storage/documents.service";
@@ -87,6 +87,27 @@ export class ProcessingService {
     });
     return { documentId: document.id };
   }
+  /**
+   * Create the dispatch and take the bales out of stock through the ledger, in the caller's transaction. Used for a direct dispatch and for
+   * a blend that has been collected (`blendId`: the one blend allowed to send the bales it holds).
+   */
+  async sendBales(tx: TenantTx, actor: BuyerPrincipal, input: { company: { id: string; name: string }; dispatchDate: string; reason: string; notes: string | null; documentId: string | null; bales: Array<Prisma.BaleGetPayload<object>>; blendId?: string }, meta: RequestMeta) {
+    const year = new Date(input.dispatchDate).getUTCFullYear();
+    const n = await nextSequence(tx, actor.organisationId, `DSP-${year}`);
+    const org = await tx.buyerOrganisation.findUniqueOrThrow({ where: { id: actor.organisationId } });
+    const reference = formatReference("DSP", org.code, year, n);
+    const dispatch = await tx.dispatch.create({ data: { buyerOrganisationId: actor.organisationId, reference, processingCompanyId: input.company.id, dispatchDate: new Date(input.dispatchDate), reason: input.reason, notes: input.notes, documentId: input.documentId, totalBales: input.bales.length, totalMassKg: input.bales.reduce((s, b) => s + Number(b.massKg), 0), createdById: actor.id } });
+    const ctx = makeLedgerCtx(tx, actor);
+    const lines = [];
+    for (const bale of input.bales) {
+      const source = await this.ledger.dispatchOut(ctx, bale, { dispatch: { type: "DISPATCH", id: dispatch.id, label: reference }, companyName: input.company.name, blendId: input.blendId });
+      lines.push({ buyerOrganisationId: actor.organisationId, dispatchId: dispatch.id, baleId: bale.id, sourceWarehouseId: source.warehouseId, sourceBayId: source.bayId, sourceRowId: source.rowId, massKgAtDispatch: source.massKg ?? bale.massKg });
+    }
+    await tx.dispatchBale.createMany({ data: lines });
+    await this.audit.record(tx, actor, { action: "processing.dispatch.created", entityType: "Dispatch", entityId: dispatch.id, entityRef: reference, next: { reference, company: input.company.name, baleCount: input.bales.length, blendId: input.blendId ?? null }, organisationId: actor.organisationId }, meta);
+    return dispatch;
+  }
+
   async createDispatch(actor: BuyerPrincipal, input: CreateDispatchInput, meta: RequestMeta) {
     if (new Set(input.baleIds).size !== input.baleIds.length) throw AppError.unprocessable("DUPLICATE_BALE", "A bale cannot be selected twice");
     const row = await this.prisma.tenantTransaction(actor.organisationId, async (tx) => {
@@ -100,18 +121,7 @@ export class ProcessingService {
       }
       const bales = await tx.bale.findMany({ where: { id: { in: input.baleIds } } });
       if (bales.length !== input.baleIds.length) throw AppError.notFound("Bale");
-      const n = await nextSequence(tx, actor.organisationId, `DSP-${new Date(input.dispatchDate).getUTCFullYear()}`);
-      const org = await tx.buyerOrganisation.findUniqueOrThrow({ where: { id: actor.organisationId } });
-      const reference = formatReference("DSP", org.code, new Date(input.dispatchDate).getUTCFullYear(), n);
-      const dispatch = await tx.dispatch.create({ data: { buyerOrganisationId: actor.organisationId, reference, processingCompanyId: company.id, dispatchDate: new Date(input.dispatchDate), reason: input.reason, notes: input.notes ?? null, documentId: input.documentId ?? null, totalBales: bales.length, totalMassKg: bales.reduce((s, b) => s + Number(b.massKg), 0), createdById: actor.id } });
-      const ctx = makeLedgerCtx(tx, actor);
-      const lines = [];
-      for (const bale of bales) {
-        const source = await this.ledger.dispatchOut(ctx, bale, { dispatch: { type: "DISPATCH", id: dispatch.id, label: reference }, companyName: company.name });
-        lines.push({ buyerOrganisationId: actor.organisationId, dispatchId: dispatch.id, baleId: bale.id, sourceWarehouseId: source.warehouseId, sourceBayId: source.bayId, sourceRowId: source.rowId, massKgAtDispatch: source.massKg ?? bale.massKg });
-      }
-      await tx.dispatchBale.createMany({ data: lines });
-      await this.audit.record(tx, actor, { action: "processing.dispatch.created", entityType: "Dispatch", entityId: dispatch.id, entityRef: reference, next: { reference, company: company.name, baleCount: bales.length }, organisationId: actor.organisationId }, meta);
+      const dispatch = await this.sendBales(tx, actor, { company, dispatchDate: input.dispatchDate, reason: input.reason, notes: input.notes ?? null, documentId: input.documentId ?? null, bales }, meta);
       return tx.dispatch.findUniqueOrThrow({ where: { id: dispatch.id }, include: { company: true, bales: { include: { bale: true } } } });
     });
     return dispatchDto(row);

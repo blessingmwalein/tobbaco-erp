@@ -1,7 +1,8 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Check, CheckCircle2, ChevronDown, PackageCheck, Plus, ScanBarcode } from "lucide-react";
+import Link from "next/link";
+import { Check, CheckCircle2, ChevronDown, Layers, PackageCheck, Plus, ScanBarcode } from "lucide-react";
 import {
   Badge, Button, Callout, Card, CardContent, CardDescription, CardHeader, CardTitle,
   Command, CommandEmpty, CommandInput, CommandItem, CommandList,
@@ -221,14 +222,13 @@ export default function ReceivingPage() {
   return (
     <RequireBuyerPermission permission="buyer.receiving.view">
       <PageIntro
-        title="Bale receiving"
-        description="Start a session per shipment then scan bales until the session is confirmed."
+        title="Dry Stock Management"
+        description="When a truck arrives, start a receiving session and scan the bales in. Then arrange them on decks by grade: open the session under Receiving Reconciliation and choose Arrange on decks."
         actions={
-          canScan ? (
-            <Button onClick={() => setNewOpen(true)}>
-              <Plus /> New session
-            </Button>
-          ) : undefined
+          <div className="flex flex-wrap gap-2">
+            <Button asChild variant="secondary"><Link href="/buyer/warehouses/decks"><Layers /> Decks &amp; Pallets</Link></Button>
+            {canScan ? <Button onClick={() => setNewOpen(true)}><Plus /> New session</Button> : null}
+          </div>
         }
       />
 

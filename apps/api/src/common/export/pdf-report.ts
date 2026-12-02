@@ -1,6 +1,7 @@
-import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage, type RGB } from "pdf-lib";
+import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFImage, type PDFPage, type RGB } from "pdf-lib";
 import { humanizeStatus, statusTone, type ReportColumnDto, type ReportTone } from "@tobacco/shared";
 import { DEFAULT_WEIGHT, defaultAlign, formatCell, formatDocDateTime } from "./format";
+import { balanceWidths, letterheadDetailLines, wrapToWidth } from "./layout";
 import type { ExportDocument, ExportSection } from "./types";
 
 // ── Layout (A4 landscape, points) ────────────────────────────────────────────
@@ -11,6 +12,10 @@ const FOOTER_H = 26;
 const BODY_W = W - MARGIN * 2;
 const ROW_H = 15;
 const HEAD_H = 19;
+/** Height of each extra line in a wrapped cell, and how many lines a cell (or header) may use before it is cut with an ellipsis. */
+const LINE_H = 8.6;
+const MAX_CELL_LINES = 4;
+const MAX_HEAD_LINES = 3;
 
 const C = {
   ink: rgb(0.1, 0.11, 0.14),
@@ -56,8 +61,9 @@ const toneColour = (status: string): RGB => {
 };
 
 /**
- * Designed multi-page PDF: company header band, title, applied filters, key-figure tiles, then each table with a
- * repeating header row, alternating rows, status pills, a totals row, and "Page i of n" on every page.
+ * Designed multi-page PDF: the company letterhead (logo, name, address, contact, tax number), title, applied filters, key-figure
+ * tiles, then each table with a repeating header row, alternating rows, wrapped text cells, status pills, a totals row, and
+ * "Page i of n" on every page.
  */
 export async function buildPdfReport(doc: ExportDocument): Promise<Buffer> {
   const pdf = await PDFDocument.create();
@@ -67,6 +73,20 @@ export async function buildPdfReport(doc: ExportDocument): Promise<Buffer> {
   const font = await pdf.embedFont(StandardFonts.Helvetica);
   const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
   const mono = await pdf.embedFont(StandardFonts.Courier);
+
+  const letterhead = doc.letterhead ?? { name: doc.company };
+  const company = letterhead.name;
+  // A logo that cannot be read must never stop the report: it simply is not printed.
+  let logo: { image: PDFImage; w: number; h: number } | null = null;
+  if (letterhead.logo) {
+    try {
+      const image = letterhead.logo.format === "png" ? await pdf.embedPng(letterhead.logo.data) : await pdf.embedJpg(letterhead.logo.data);
+      const scale = Math.min(40 / image.width, 40 / image.height);
+      logo = { image, w: image.width * scale, h: image.height * scale };
+    } catch {
+      logo = null;
+    }
+  }
 
   let page!: PDFPage;
   let y = 0;
@@ -109,6 +129,7 @@ export async function buildPdfReport(doc: ExportDocument): Promise<Buffer> {
     if (!first) {
       text(doc.title, MARGIN, y - 9, 9, bold, C.navy);
       text("(continued)", MARGIN + width(doc.title, 9, bold) + 6, y - 9, 8, font, C.muted);
+      text(fit(company, BODY_W / 2, 8, font), W - MARGIN - Math.min(width(company, 8, font), BODY_W / 2), y - 9, 8, font, C.muted);
       rule(y - 15, MARGIN, W - MARGIN, C.navy, 0.8);
       y -= 26;
     }
@@ -117,16 +138,25 @@ export async function buildPdfReport(doc: ExportDocument): Promise<Buffer> {
     if (y - needed < bottom) newPage(false);
   };
 
-  // ── Page 1: header band, title, filters, tiles ─────────────────────────────
+  // ── Page 1: letterhead band, title, filters, tiles ────────────────────────
   newPage(true);
-  rect(0, H - 52, W, 52, C.navy);
-  text(doc.company, MARGIN, H - 29, 15, bold, C.navyText);
-  text("Buyer Portal report", MARGIN, H - 44, 8, font, rgb(0.8, 0.83, 0.92));
+  const details = letterheadDetailLines(letterhead);
+  const bandH = Math.max(56, 42 + details.length * 10);
+  const light = rgb(0.8, 0.83, 0.92);
+  rect(0, H - bandH, W, bandH, C.navy);
+  const textX = MARGIN + (logo ? 54 : 0);
+  if (logo) {
+    rect(MARGIN, H - bandH / 2 - 22, 44, 44, rgb(1, 1, 1));
+    page.drawImage(logo.image, { x: MARGIN + 22 - logo.w / 2, y: H - bandH / 2 - logo.h / 2, width: logo.w, height: logo.h });
+  }
+  text(fit(company, BODY_W * 0.62 - (logo ? 54 : 0), 15, bold), textX, H - 27, 15, bold, C.navyText);
+  if (details.length === 0) text("Buyer Portal report", textX, H - 41, 8, font, light);
+  details.forEach((line, i) => text(fit(line, BODY_W * 0.62 - (logo ? 54 : 0), 7.5, font), textX, H - 40 - i * 10, 7.5, font, light));
   const stamp = `Generated ${formatDocDateTime(doc.generatedAt)} (Harare time)`;
-  text(stamp, W - MARGIN - width(stamp, 8, font), H - 29, 8, font, C.navyText);
+  text(stamp, W - MARGIN - width(stamp, 8, font), H - 27, 8, font, C.navyText);
   const by = `by ${doc.generatedBy}`;
-  text(by, W - MARGIN - width(by, 8, font), H - 41, 8, font, rgb(0.8, 0.83, 0.92));
-  y = H - 52 - 26;
+  text(by, W - MARGIN - width(by, 8, font), H - 39, 8, font, light);
+  y = H - bandH - 26;
 
   text(doc.title, MARGIN, y, 19, bold, C.ink);
   y -= 15;
@@ -164,10 +194,27 @@ export async function buildPdfReport(doc: ExportDocument): Promise<Buffer> {
   }
 
   // ── Tables ─────────────────────────────────────────────────────────────────
-  const layout = (columns: ReportColumnDto[]) => {
+  /**
+   * Column widths: proportional to the weights, but never narrower than what the column needs to show — the longest word of its header,
+   * and for columns that do not wrap (codes, dates, numbers, status pills) the widest value in the table — when the page can hold them all.
+   */
+  const layout = (columns: ReportColumnDto[], rows: ExportSection["rows"], totals: ExportSection["totals"]) => {
     const weights = columns.map((c) => c.width ?? DEFAULT_WEIGHT[c.format]);
-    const sum = weights.reduce((a, b) => a + b, 0) || 1;
-    return weights.map((w) => (BODY_W * w) / sum);
+    const sample = rows.slice(0, 300);
+    const mins = columns.map((c) => {
+      const headWord = Math.max(...c.header.split(/\s+/).map((w) => width(w, 7.5, bold))) + 9; // the header text area is the column minus 8
+      if (c.format === "text") return headWord;
+      const values = totals ? [...sample.map((r) => r[c.key]), totals[c.key]] : sample.map((r) => r[c.key]);
+      const content = Math.max(
+        0,
+        ...values.map((v) => {
+          const shown = formatCell(v as never, c);
+          return c.format === "status" && shown !== "—" ? width(humanizeStatus(String(v)), 6.8, bold) + 13 : width(shown, c.format === "mono" ? 7.2 : 7.6, c.format === "mono" ? mono : font) + 8;
+        }),
+      );
+      return Math.max(headWord, content);
+    });
+    return balanceWidths(weights, mins, BODY_W);
   };
 
   const drawTable = (section: ExportSection) => {
@@ -180,34 +227,49 @@ export async function buildPdfReport(doc: ExportDocument): Promise<Buffer> {
       rule(y, MARGIN, W - MARGIN, C.navy, 1);
       y -= 10;
     }
-    const widths = layout(columns);
+    const widths = layout(columns, rows, section.totals);
     const align = columns.map((c) => c.align ?? defaultAlign(c.format));
     const xs = widths.reduce<number[]>((acc, w, i) => [...acc, (acc[i] ?? MARGIN) + w], [MARGIN]);
 
+    // headers wrap onto up to three lines rather than being cut short
+    const headLines = columns.map((col, i) => wrapToWidth(col.header, widths[i]! - 8, (t) => width(t, 7.5, bold), MAX_HEAD_LINES));
+    const headLineCount = Math.max(...headLines.map((l) => l.length), 1);
+    const headH = HEAD_H + (headLineCount - 1) * LINE_H;
+
     const header = () => {
-      ensure(HEAD_H + ROW_H * 2);
-      rect(MARGIN, y - HEAD_H, BODY_W, HEAD_H, C.navy);
+      ensure(headH + ROW_H * 2);
+      rect(MARGIN, y - headH, BODY_W, headH, C.navy);
       columns.forEach((col, i) => {
-        const label = fit(col.header, widths[i]! - 8, 7.5, bold);
-        const x = align[i] === "right" ? xs[i]! + widths[i]! - width(label, 7.5, bold) - 4 : xs[i]! + 4;
-        text(label, x, y - HEAD_H + 6, 7.5, bold, C.navyText);
+        const lines = headLines[i]!;
+        lines.forEach((label, k) => {
+          const x = align[i] === "right" ? xs[i]! + widths[i]! - width(label, 7.5, bold) - 4 : xs[i]! + 4;
+          const baseline = headLineCount === 1 ? y - headH + 6 : y - 10.5 - k * LINE_H;
+          text(label, x, baseline, 7.5, bold, C.navyText);
+        });
       });
-      y -= HEAD_H;
+      y -= headH;
     };
 
     const drawRow = (values: Record<string, unknown>, opts: { alt: boolean; total?: boolean }) => {
-      if (y - ROW_H < bottom) {
+      // text cells wrap (up to a few lines); numbers, codes and status pills stay on one line
+      const cells = columns.map((col, i) => {
+        const raw = values[col.key] as never;
+        const cellText = formatCell(raw, col);
+        const maxW = widths[i]! - 8;
+        const wraps = col.format === "text" && !opts.total && cellText !== "—";
+        return { raw, cellText, maxW, lines: wraps ? wrapToWidth(cellText, maxW, (t) => width(t, 7.6, font), MAX_CELL_LINES) : [cellText] };
+      });
+      const rowH = ROW_H + (Math.max(...cells.map((c) => c.lines.length), 1) - 1) * LINE_H;
+      if (y - rowH < bottom) {
         newPage(false);
         header();
       }
-      if (opts.alt) rect(MARGIN, y - ROW_H, BODY_W, ROW_H, C.alt);
+      if (opts.alt) rect(MARGIN, y - rowH, BODY_W, rowH, C.alt);
       if (opts.total) {
         rule(y, MARGIN, W - MARGIN, C.navy, 0.8);
       }
       columns.forEach((col, i) => {
-        const raw = values[col.key] as never;
-        const cellText = formatCell(raw, col);
-        const maxW = widths[i]! - 8;
+        const { raw, cellText, maxW, lines } = cells[i]!;
         if (col.format === "status" && cellText !== "—") {
           const label = fit(humanizeStatus(String(raw)), maxW - 6, 6.8, bold);
           const pw = width(label, 6.8, bold) + 7;
@@ -218,12 +280,14 @@ export async function buildPdfReport(doc: ExportDocument): Promise<Buffer> {
         }
         const f = opts.total ? bold : col.format === "mono" ? mono : font;
         const size = col.format === "mono" ? 7.2 : 7.6;
-        const shown = fit(cellText, maxW, size, f);
-        const x = align[i] === "right" ? xs[i]! + widths[i]! - width(shown, size, f) - 4 : xs[i]! + 4;
-        text(shown, x, y - ROW_H + 4.6, size, f, cellText === "—" ? C.muted : C.ink);
+        lines.forEach((line, k) => {
+          const shown = lines.length === 1 ? fit(line, maxW, size, f) : line;
+          const x = align[i] === "right" ? xs[i]! + widths[i]! - width(shown, size, f) - 4 : xs[i]! + 4;
+          text(shown, x, y - ROW_H + 4.6 - k * LINE_H, size, f, cellText === "—" ? C.muted : C.ink);
+        });
       });
-      rule(y - ROW_H, MARGIN, W - MARGIN, C.rule, opts.total ? 0.8 : 0.3);
-      y -= ROW_H;
+      rule(y - rowH, MARGIN, W - MARGIN, C.rule, opts.total ? 0.8 : 0.3);
+      y -= rowH;
     };
 
     header();
@@ -261,7 +325,7 @@ export async function buildPdfReport(doc: ExportDocument): Promise<Buffer> {
   pages.forEach((p, i) => {
     page = p;
     rule(MARGIN + FOOTER_H - 6, MARGIN, W - MARGIN, C.rule, 0.5);
-    text(fit(`${doc.company} · ${doc.title}`, BODY_W - 120, 7, font), MARGIN, MARGIN + 6, 7, font, C.muted);
+    text(fit(`${company}${letterhead.taxNo ? ` · Tax No ${letterhead.taxNo}` : ""} · ${doc.title}`, BODY_W - 120, 7, font), MARGIN, MARGIN + 6, 7, font, C.muted);
     const label = `Page ${i + 1} of ${pages.length}`;
     text(label, W - MARGIN - width(label, 7, font), MARGIN + 6, 7, font, C.muted);
   });

@@ -37,6 +37,12 @@ export const TENANT_MODELS = [
   "BuyerShipmentImport",
   "BuyerShipmentBale",
   "PurchaseReconciliation",
+  "BaleShortfall",
+  "Blend",
+  "BlendLine",
+  "BlendReservation",
+  "Carton",
+  "CartonMovement",
 ] as const;
 
 const TENANT_SET = new Set<string>(TENANT_MODELS);

@@ -1,10 +1,11 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { ClipboardCheck } from "lucide-react";
+import { ClipboardCheck, Layers } from "lucide-react";
 import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, DataTable, Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, EmptyState, Input, KeyValue, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Sheet, SheetContent, SheetDescription, SheetTitle, type ColumnDef, DateRangePicker } from "@tobacco/ui";
 import { RequireBuyerPermission } from "@/components/buyer/require-buyer-session";
 import { BuyerSelect } from "@/components/buyer/buyer-resource";
+import { ArrangeWorkspace } from "@/components/buyer/decks/arrange-workspace";
 import { buyerApi, describeError, useBuyerMutation, useBuyerQuery } from "@/lib/api";
 import { LoadingTable, PageIntro } from "../../_components/buyer-data";
 
@@ -39,20 +40,6 @@ type SessionDetail = Session & {
   exceptions?: Array<{ id: string; barcode: string; kind: string; explanation: string; status: string; resolution?: string | null }>;
 };
 
-type Warehouse = {
-  id: string;
-  name: string;
-  kind: string;
-  active: boolean;
-  bays: Array<{
-    id: string;
-    code: string;
-    name?: string | null;
-    active: boolean;
-    rows: Array<{ id: string; code: string; capacityBales?: number | null; active: boolean }>;
-  }>;
-};
-
 export default function ReceivingReconciliationPage() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -60,9 +47,6 @@ export default function ReceivingReconciliationPage() {
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [status, setStatus] = useState("");
-  const [warehouseId, setWarehouseId] = useState("");
-  const [bayId, setBayId] = useState("");
-  const [startingRowId, setStartingRowId] = useState("");
   const [resolution, setResolution] = useState<Record<string, string>>({});
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -72,7 +56,6 @@ export default function ReceivingReconciliationPage() {
     undefined,
     { enabled: Boolean(selectedId), key: ["receiving/session", selectedId] },
   );
-  const warehouses = useBuyerQuery<Warehouse[]>("/warehouses", undefined, { key: ["receiving/reconciliation/warehouses"] });
 
   const filteredSessions = useMemo(() => (sessions.data ?? []).filter((item) => {
     const query = search.trim().toLowerCase();
@@ -99,9 +82,7 @@ export default function ReceivingReconciliationPage() {
   const scanDisputes = detail.data?.scans?.filter((scan) => scan.result !== "RECEIVED") ?? [];
   const openExceptions = detail.data?.exceptions?.filter((exception) => exception.status === "OPEN") ?? [];
   const canConfirm = Boolean(detail.data?.status === "OPEN" && !missingBales.length && !scanDisputes.length && !openExceptions.length);
-  const canFinalise = detail.data?.status === "CONFIRMED";
-  const selectedWarehouse = warehouses.data?.find((warehouse) => warehouse.id === warehouseId);
-  const selectedBay = selectedWarehouse?.bays.find((bay) => bay.id === bayId);
+  const canArrange = (detail.data?.status === "OPEN" || detail.data?.status === "CONFIRMED") && receivedBales.length > 0;
 
   const resolve = useBuyerMutation(
     (body: { sessionId: string; exceptionId: string; resolution: string }) =>
@@ -112,18 +93,9 @@ export default function ReceivingReconciliationPage() {
     (sessionId: string) => buyerApi.post(`/receiving/sessions/${sessionId}/confirm`),
     { invalidate: [["receiving/session", selectedId], ["receiving/reconciliation"], ["receiving/sessions"]], success: "Receiving reconciliation confirmed", toastError: false },
   );
-  const finalise = useBuyerMutation(
-    (body: { sessionId: string; warehouseId: string; bayId: string; startingRowId: string }) =>
-      buyerApi.post(`/receiving/sessions/${body.sessionId}/finalise`, { warehouseId: body.warehouseId, bayId: body.bayId, startingRowId: body.startingRowId }),
-    { invalidate: [["receiving/session", selectedId], ["receiving/reconciliation"], ["receiving/sessions"], ["purchases"]], success: "Reconciliation finalised and bales allocated", toastError: false },
-  );
-
   function selectSession(session: Session) {
     setSelectedId(session.id);
     setActionError(null);
-    setWarehouseId("");
-    setBayId("");
-    setStartingRowId("");
   }
 
   async function resolveException(exceptionId: string) {
@@ -147,20 +119,9 @@ export default function ReceivingReconciliationPage() {
     }
   }
 
-  async function finaliseReconciliation() {
-    if (!selectedId) return;
-    setActionError(null);
-    try {
-      await finalise.mutateAsync({ sessionId: selectedId, warehouseId, bayId, startingRowId });
-      setConfirmOpen(false);
-    } catch (error) {
-      setActionError(describeError(error));
-    }
-  }
-
   return (
     <RequireBuyerPermission permission="buyer.receiving.view">
-      <PageIntro title="Receiving reconciliation" description="Compare the imported Flow Disk manifest with scans, resolve discrepancies, and store received bales." />
+      <PageIntro title="Receiving reconciliation" description="Compare what was dispatched with what was scanned, resolve discrepancies, and arrange the received bales on decks by grade." />
       {actionError ? <Card className="mb-4 border-danger/30"><CardContent className="pt-6 text-sm text-danger-text">{actionError}</CardContent></Card> : null}
       {sessions.isLoading ? <LoadingTable /> : sessions.isError ? <Card><EmptyState title="Could not load reconciliation" description={describeError(sessions.error)} action={<Button variant="secondary" onClick={() => void sessions.refetch()}>Try again</Button>} /></Card> : !sessions.data?.length ? <Card><EmptyState icon={ClipboardCheck} title="Nothing to reconcile" description="Receiving sessions will appear here after scanning begins." /></Card> : (
         <div className="space-y-3">
@@ -192,29 +153,23 @@ export default function ReceivingReconciliationPage() {
               onResolutionChange={(id, value) => setResolution((current) => ({ ...current, [id]: value }))}
               onResolve={(id) => void resolveException(id)}
               onConfirm={() => void confirmReconciliation()}
-              onFinalise={() => setConfirmOpen(true)}
+              onArrange={() => setConfirmOpen(true)}
               confirming={confirm.isPending}
-              canFinalise={canFinalise}
+              canArrange={canArrange}
             /> : <EmptyState icon={ClipboardCheck} title="Select a session" description="Choose a session to see its manifest reconciliation." />}
           </div>
         </SheetContent>
       </Sheet>
       <Dialog open={confirmOpen} onOpenChange={setConfirmOpen}>
-        <DialogContent size="lg">
+        <DialogContent size="xl" className="max-h-[90vh] overflow-hidden">
           <DialogHeader>
-            <DialogTitle>Finalise reconciliation and assign inventory</DialogTitle>
-            <DialogDescription>Received bales will be stored sequentially from the selected starting row, using each row capacity before continuing to the next row.</DialogDescription>
+            <DialogTitle>Arrange on decks</DialogTitle>
+            <DialogDescription>Scan each bale: the system names the deck its grade belongs on. A grade that fills a deck carries on to the next.</DialogDescription>
           </DialogHeader>
-          <DialogBody className="space-y-4">
-            <BuyerSelect label="Warehouse" value={warehouseId} onValueChange={(value) => { setWarehouseId(value); setBayId(""); setStartingRowId(""); }} placeholder="Select warehouse" options={(warehouses.data ?? []).filter((warehouse) => warehouse.active && warehouse.kind === "STANDARD").map((warehouse) => ({ value: warehouse.id, label: warehouse.name }))} />
-            <BuyerSelect label="Bay" value={bayId} onValueChange={(value) => { setBayId(value); setStartingRowId(""); }} placeholder="Select bay" options={(selectedWarehouse?.bays ?? []).filter((bay) => bay.active).map((bay) => ({ value: bay.id, label: bay.name ? `${bay.code} · ${bay.name}` : bay.code }))} />
-            <BuyerSelect label="Starting row" value={startingRowId} onValueChange={setStartingRowId} placeholder="Select starting row" options={(selectedBay?.rows ?? []).filter((row) => row.active).map((row) => ({ value: row.id, label: `${row.code}${row.capacityBales ? ` · capacity ${row.capacityBales}` : ""}` }))} />
-            <p className="text-xs text-muted-foreground">{receivedBales.length} bale(s) will be assigned from this row forward.</p>
+          <DialogBody className="overflow-y-auto pr-1">
+            {selectedId ? <ArrangeWorkspace sessionId={selectedId} onChanged={() => { void detail.refetch(); void sessions.refetch(); }} /> : null}
           </DialogBody>
-          <DialogFooter>
-            <Button variant="secondary" onClick={() => setConfirmOpen(false)}>Cancel</Button>
-            <Button variant="success" disabled={!canFinalise || !warehouseId || !bayId || !startingRowId} loading={finalise.isPending} onClick={() => void finaliseReconciliation()}>Finalise and allocate bales</Button>
-          </DialogFooter>
+          <DialogFooter><Button variant="secondary" onClick={() => setConfirmOpen(false)}>Close</Button></DialogFooter>
         </DialogContent>
       </Dialog>
     </RequireBuyerPermission>
@@ -230,13 +185,13 @@ function ReconciliationDetail({
   openExceptions,
   resolution,
   canConfirm,
-  canFinalise,
+  canArrange,
   confirming,
   resolving,
   onResolutionChange,
   onResolve,
   onConfirm,
-  onFinalise,
+  onArrange,
 }: {
   detail: SessionDetail;
   receivedBales: Bale[];
@@ -246,13 +201,13 @@ function ReconciliationDetail({
   openExceptions: NonNullable<SessionDetail["exceptions"]>;
   resolution: Record<string, string>;
   canConfirm: boolean;
-  canFinalise: boolean;
+  canArrange: boolean;
   confirming: boolean;
   resolving: boolean;
   onResolutionChange: (id: string, value: string) => void;
   onResolve: (id: string) => void;
   onConfirm: () => void;
-  onFinalise: () => void;
+  onArrange: () => void;
 }) {
   const manifestBales = detail.shipment?.bales.map((line) => line.bale) ?? [];
   return (
@@ -279,7 +234,7 @@ function ReconciliationDetail({
               {openExceptions.map((exception) => <li key={exception.id}>{exception.barcode}: {exception.explanation}</li>)}
             </ul>
           </div>
-        ) : <div className="rounded-xl border border-success/30 bg-success-soft p-4 text-sm text-success-text">All imported bales match the receiving scans. Choose a warehouse location to confirm.</div>}
+        ) : <div className="rounded-xl border border-success/30 bg-success-soft p-4 text-sm text-success-text">All imported bales match the receiving scans. Confirm the reconciliation, then arrange the bales on decks.</div>}
         {manifestBales.length ? <div>
           <h3 className="mb-2 text-sm font-semibold">Imported manifest vs received</h3>
           <div className="max-h-72 overflow-auto rounded-xl border border-border">
@@ -293,7 +248,10 @@ function ReconciliationDetail({
           <h3 className="text-sm font-semibold">Resolve discrepancies</h3>
           {openExceptions.map((exception) => <div key={exception.id} className="rounded-xl border border-border p-3"><p className="text-sm">{exception.barcode} · {exception.explanation}</p><div className="mt-2 flex gap-2"><Input value={resolution[exception.id] ?? ""} onChange={(event) => onResolutionChange(exception.id, event.target.value)} placeholder="Explain how this was resolved" /><Button size="sm" disabled={!resolution[exception.id]?.trim()} loading={resolving} onClick={() => onResolve(exception.id)}>Resolve</Button></div></div>)}
         </div> : null}
-        {detail.status === "OPEN" ? <Button className="w-full" variant="success" disabled={!canConfirm} loading={confirming} onClick={onConfirm}>Confirm reconciliation</Button> : detail.status === "CONFIRMED" ? <Button className="w-full" variant="success" disabled={!canFinalise} onClick={onFinalise}>Finalise reconciliation and assign warehouse</Button> : <Badge tone="success">Reconciliation allocated</Badge>}
+        <div className="flex flex-col gap-2">
+          {detail.status === "OPEN" ? <Button className="w-full" variant="success" disabled={!canConfirm} loading={confirming} onClick={onConfirm}>Confirm reconciliation</Button> : detail.status === "ALLOCATED" ? <Badge tone="success">Reconciliation allocated</Badge> : null}
+          {canArrange ? <Button className="w-full" variant={detail.status === "CONFIRMED" ? "success" : "secondary"} onClick={onArrange} data-testid="arrange-on-decks"><Layers /> {detail.status === "CONFIRMED" ? "Arrange on decks and finish" : "Arrange on decks"}</Button> : null}
+        </div>
       </CardContent>
     </Card>
   );

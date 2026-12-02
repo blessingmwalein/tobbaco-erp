@@ -8,7 +8,7 @@ import { AuditDetailDialog } from "@/components/admin/audit-detail-dialog";
 import { RequirePermission } from "@/components/page-guard";
 import { downloadCsv } from "@/lib/csv";
 import { PermissionButton } from "@/lib/permissions";
-import { useDbQuery } from "@/mock/hooks";
+import { useAuditEntries } from "@/erp/hooks/admin";
 
 interface Filters {
   user: string;
@@ -21,7 +21,7 @@ interface Filters {
 const EMPTY: Filters = { user: "", action: "", entityType: "", entityRef: "", from: "", to: "" };
 
 export default function AuditPage() {
-  const { data, isLoading } = useDbQuery(["admin", "audit"], (db) => db.audit);
+  const { data, isLoading } = useAuditEntries();
   const [f, setF] = useState<Filters>(EMPTY);
   const [open, setOpen] = useState<AuditEntry | null>(null);
 

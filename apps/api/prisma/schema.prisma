@@ -36,6 +36,8 @@ enum BuyerOrgStatus {
 enum BuyerRole {
   BUYER_ADMINISTRATOR
   WAREHOUSE_MANAGER
+  WAREHOUSE_SUPERVISOR
+  DISPATCH_CLERK
   OPERATIONS_OFFICER
   FINANCE_OFFICER
   VIEWER
@@ -52,6 +54,8 @@ enum DocumentKind {
   DISPATCH_DOCUMENT
   RECONCILIATION_REPORT
   OTHER
+  /// The company logo printed on the letterhead of reports and documents.
+  LOGO
 }
 
 enum FlowDiskImportStatus {
@@ -112,6 +116,8 @@ enum ReceivingSessionStatus {
 }
 
 enum BuyerShipmentStatus {
+  /// Being loaded by the dispatch clerk: bales are reserved but not yet dispatched
+  DRAFT
   IN_TRANSIT
   ARRIVED
   RECEIVING
@@ -127,6 +133,27 @@ enum BuyerShipmentBaleStatus {
   RECEIVED
   ALLOCATED
   MISSING
+}
+
+/// Why a bale that was bought is not where the paperwork says it should be (the client's three cases, plus a catch-all).
+enum ShortfallReason {
+  LOST_IN_TRANSIT
+  NOT_DISPATCHED
+  NOT_RECEIVED
+  OTHER
+}
+
+/// OPEN (reported) → INVESTIGATING (supervisor looking) → RESOLVED (found or lost, with a note) → APPROVED (second sign-off).
+enum ShortfallStatus {
+  OPEN
+  INVESTIGATING
+  RESOLVED
+  APPROVED
+}
+
+enum ShortfallOutcome {
+  FOUND
+  LOST
 }
 
 enum BuyerShipmentImportStatus {
@@ -168,6 +195,7 @@ enum MovementRefType {
   DISPATCH
   RETURN
   MANUAL
+  SHIPMENT
 }
 
 enum BaleEventType {
@@ -191,11 +219,37 @@ enum DispatchStatus {
   CLOSED
 }
 
+/// A blend sent to the processing factory: DRAFT (recipe) → PENDING_APPROVAL → APPROVED (bales reserved) → PICKING (sheet printed or first
+/// scan) → COLLECTED (every reserved bale scanned) → DISPATCHED (bales leave stock on a Dispatch). DRAFT..COLLECTED can be CANCELLED.
+enum BlendStatus {
+  DRAFT
+  PENDING_APPROVAL
+  APPROVED
+  PICKING
+  COLLECTED
+  DISPATCHED
+  CANCELLED
+}
+
 enum DispatchBaleStatus {
   OUTSTANDING
   RETURNED
   REPLACED
   MISSING
+}
+
+/// What came back from the factory: BALES (the original bale-for-bale return) or CARTONS (processed tobacco packed in cartons).
+enum ReturnKind {
+  BALES
+  CARTONS
+}
+
+/// EXPECTED (declared, label printed, not yet scanned) → IN_STOCK (scanned and on a deck in a processed warehouse) → DISPATCHED.
+enum CartonStatus {
+  EXPECTED
+  IN_STOCK
+  DISPATCHED
+  EXCEPTION
 }
 
 enum ReturnStatus {
@@ -215,19 +269,1024 @@ enum ReturnOutcome {
 
 // ── Identity ──────────────────────────────────────────────────────────────────
 model StaffUser {
-  id           String    @id @default(uuid()) @db.Uuid
-  email        String    @unique
-  name         String
-  passwordHash String
-  role         StaffRole @default(ADMIN)
-  active       Boolean   @default(true)
-  failedLogins Int       @default(0)
-  lockedUntil  DateTime?
-  lastLoginAt  DateTime?
-  createdAt    DateTime  @default(now())
-  updatedAt    DateTime  @updatedAt
+  id               String    @id @default(uuid()) @db.Uuid
+  email            String    @unique
+  name             String
+  /// Null until an invited user activates the account (a user created by an administrator has no password yet).
+  passwordHash     String?
+  /// Legacy platform flag (single value). ERP authorisation is the role/permission data below; do not rely on this column.
+  role             StaffRole @default(ADMIN)
+  active           Boolean   @default(true)
+  failedLogins     Int       @default(0)
+  lockedUntil      DateTime?
+  lastLoginAt      DateTime?
+  activatedAt      DateTime?
+  /// Per-user permission overrides on top of the roles: effective = roles ∪ grants − denies (packages/shared/src/rbac.ts).
+  permissionGrants String[]  @default([])
+  permissionDenies String[]  @default([])
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  roles         StaffUserRole[]
+  sellingPoints StaffUserSellingPoint[]
 
   @@map("staff_users")
+}
+
+// ── Internal ERP — identity, RBAC, settings, reference data ───────────────────
+// ERP tables are NOT tenant-scoped (they belong to the auction floor, not to a buyer organisation). They are only reachable
+// through /api/v1/erp/** handlers that carry @RequireStaffPermission, so a buyer token can never read or write them.
+
+/// A role is DATA: administrators create and change roles without a deployment. `id` is a slug ("system-admin", "custom-night-shift").
+model Role {
+  id          String   @id
+  name        String
+  description String   @default("")
+  /// Permission keys (packages/shared/src/permissions.ts) — validated against ALL_PERMISSIONS on every write.
+  permissions String[]
+  isSystem    Boolean  @default(false)
+  isDemoOnly  Boolean  @default(false)
+  source      String   @default("Custom role")
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  holders StaffUserRole[]
+
+  @@map("roles")
+}
+
+model StaffUserRole {
+  staffUserId String    @db.Uuid
+  roleId      String
+  staffUser   StaffUser @relation(fields: [staffUserId], references: [id], onDelete: Cascade)
+  role        Role      @relation(fields: [roleId], references: [id], onDelete: Restrict)
+
+  @@id([staffUserId, roleId])
+  @@index([roleId])
+  @@map("staff_user_roles")
+}
+
+/// No rows for a user = may work at every selling point.
+model StaffUserSellingPoint {
+  staffUserId    String       @db.Uuid
+  sellingPointId String
+  staffUser      StaffUser    @relation(fields: [staffUserId], references: [id], onDelete: Cascade)
+  sellingPoint   SellingPoint @relation(fields: [sellingPointId], references: [id], onDelete: Restrict)
+
+  @@id([staffUserId, sellingPointId])
+  @@index([sellingPointId])
+  @@map("staff_user_selling_points")
+}
+
+model Season {
+  /// "season-2026" (the id the UI deep-links on).
+  id        String   @id
+  year      Int      @unique
+  active    Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@map("seasons")
+}
+
+model SellingPoint {
+  /// The code (EL) is the key and cannot change.
+  id        String   @id
+  code      String   @unique
+  name      String
+  active    Boolean  @default(true)
+  saleRooms String[]
+  floorRows Int      @default(12)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  staff StaffUserSellingPoint[]
+
+  @@map("selling_points")
+}
+
+model BaleLocation {
+  code        String @id
+  description String
+
+  @@map("bale_locations")
+}
+
+model TimbGrade {
+  code        String  @id
+  description String?
+  /// Reason codes may only be used with a sale code (rejected bale). Unverified (UQ-08).
+  isReason    Boolean @default(false)
+  isDemo      Boolean @default(false)
+
+  @@map("timb_grades")
+}
+
+/// A buyer as known on the auction floor (JM) — NOT a Buyer Portal organisation (`BuyerOrganisation`).
+model FloorBuyer {
+  code                 String          @id
+  name                 String
+  packingWarehouseCode String?
+  /// Buyer grades (11OF …).
+  grades               String[]
+  isDemo               Boolean         @default(false)
+  packingWarehouse     FloorWarehouse? @relation(fields: [packingWarehouseCode], references: [code], onDelete: SetNull)
+
+  @@map("floor_buyers")
+}
+
+/// A destination warehouse on the floor's dispatch list (CURVERID) — NOT a Buyer Portal `Warehouse`.
+model FloorWarehouse {
+  code          String              @id
+  name          String
+  active        Boolean             @default(true)
+  isDemo        Boolean             @default(false)
+  createdAt     DateTime            @default(now())
+  updatedAt     DateTime            @updatedAt
+  buyers        FloorBuyer[]
+  dispatchNotes FloorDispatchNote[]
+
+  @@map("floor_warehouses")
+}
+
+// ── Internal ERP — registers and daily setup (Increment 2) ────────────────────
+enum ErpCreditorKind {
+  TIMB_CREDITOR
+  FLOOR_CHARGE
+}
+
+enum ErpStartOfDayState {
+  DRAFT
+  POSTED
+}
+
+model Grower {
+  /// V100060 — may carry a suffix letter (V100088A). The key the UI deep-links on.
+  growerNo  String   @id
+  firstName String
+  surname   String
+  initial   String?
+  district  Int
+  cellphone String?
+  active    Boolean  @default(true)
+  season    Int
+  isDemo    Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  bankAccounts     GrowerBankAccount[]
+  bookings         GrowerBooking[]
+  stopOrders       StopOrder[]
+  noteLines        TransporterNoteLine[]
+  deliveryNotes    DeliveryNote[]
+  floorBales       FloorBale[]
+  internalInvoices InternalInvoice[]
+  merchantLoans    MerchantLoan[]
+  chargeAmounts    GrowerChargeAmount[]
+  paymentLines     PaymentScheduleLine[]
+
+  @@index([surname, firstName])
+  @@map("growers")
+}
+
+/// One account per grower and currency. Account numbers are payment data: masked for staff who do not handle payments.
+model GrowerBankAccount {
+  /// bank-V100060-USD
+  id          String   @id
+  growerNo    String
+  currency    String
+  bankName    String
+  bankCode    String
+  branchCode  String
+  accountNo   String
+  accountName String
+  isDemo      Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  grower Grower @relation(fields: [growerNo], references: [growerNo], onDelete: Restrict)
+
+  @@unique([growerNo, currency])
+  @@map("grower_bank_accounts")
+}
+
+model Creditor {
+  code      String          @id
+  name      String
+  kind      ErpCreditorKind
+  cellphone String?
+  isDemo    Boolean         @default(false)
+
+  stopOrders       StopOrder[]
+  charges          GrowerCharge[]
+  internalInvoices InternalInvoice[]
+  merchantLoans    MerchantLoan[]
+
+  @@map("creditors")
+}
+
+/// "Sale Date - Receiving" (Manual 01): the day receiving works to. One per selling point is active at a time.
+model ReceivingSaleDate {
+  /// rsd-2026-09-17
+  id                  String   @id
+  sellingPointId      String
+  date                DateTime @db.Date
+  isActive            Boolean  @default(false)
+  canScanFloorSummary Boolean  @default(true)
+  createdBy           String?  @db.Uuid
+  createdAt           DateTime @default(now())
+
+  @@unique([sellingPointId, date])
+  @@map("receiving_sale_dates")
+}
+
+/// Start of Day (Manual 01): the exchange rate for a selling day, posted by the Data Processing Supervisor.
+model StartOfDay {
+  /// sod-2026-09-17
+  id             String             @id
+  sellingPointId String
+  sellingDate    DateTime           @db.Date
+  exchangeRate   Decimal            @db.Decimal(18, 8)
+  status         ErpStartOfDayState @default(POSTED)
+  createdBy      String?            @db.Uuid
+  createdAt      DateTime           @default(now())
+  postedBy       String?            @db.Uuid
+  postedAt       DateTime?
+
+  @@unique([sellingPointId, sellingDate])
+  @@map("start_of_days")
+}
+
+// ── Internal ERP — TIMB imports (Increment 3) ────────────────────────────────
+enum ErpImportType {
+  GROWER_REGISTER
+  CREDITOR_REGISTER
+  GROWER_BOOKING
+  STOP_ORDER
+}
+
+enum ErpImportStatus {
+  COMPLETED
+  COMPLETED_WITH_ERRORS
+  FAILED
+}
+
+/// One TIMB file import attempt (Manual 02 / 07). A blocked file is recorded as FAILED, not thrown away, so the attempt is auditable.
+model ErpImportJob {
+  id            String          @id @default(uuid()) @db.Uuid
+  /// IMP-0001 (floor-wide counter)
+  ref           String          @unique
+  type          ErpImportType
+  filename      String
+  sizeBytes     Int
+  status        ErpImportStatus
+  created       Int             @default(0)
+  updated       Int             @default(0)
+  errorCount    Int             @default(0)
+  /// ImportRowError[] — {row, field?, value?, message}
+  rowErrors     Json            @default("[]")
+  /// The uploaded text (DEV SAMPLE adapter, ADR-0009). Kept for the error report and to re-check a file. Real TIMB files are encrypted (UQ-13).
+  content       String
+  /// SHA-256 of the normalised content: the same file imported twice is recognised.
+  checksum      String
+  resultMessage String?
+  isSample      Boolean         @default(true)
+  startedAt     DateTime        @default(now())
+  finishedAt    DateTime?
+  userId        String?         @db.Uuid
+
+  @@index([type, checksum])
+  @@index([startedAt])
+  @@map("erp_import_jobs")
+}
+
+/// A TIMB booking: a grower's bales booked for a sell date. Idempotent by `bookedId`.
+model GrowerBooking {
+  /// booking-EL2609170001
+  id          String   @id
+  /// EL2609170001 — TIMB booking reference
+  bookedId    String   @unique
+  sellDate    DateTime @db.Date
+  season      Int
+  growerNo    String
+  bookDate    DateTime @db.Date
+  balesBooked Int
+  /// "Source B…" column (UQ-09) — meaning unknown
+  sourceBales Int      @default(0)
+  /// The selling point (floor) the file was imported at
+  floor       String
+  bookedBy    String   @default("TIMB Online")
+  importJobId String?  @db.Uuid
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  grower Grower @relation(fields: [growerNo], references: [growerNo], onDelete: Restrict)
+
+  @@index([sellDate])
+  @@index([growerNo])
+  @@map("grower_bookings")
+}
+
+/// A stop order line (Manual 07): money TIMB asks the floor to deduct from a grower for a creditor. Idempotent by (fileDate, no, grower, creditor).
+model StopOrder {
+  id              String   @id @default(uuid()) @db.Uuid
+  timbFile        String
+  /// From the file name — links the line to that day's sales
+  fileDate        DateTime @db.Date
+  growerNo        String
+  creditorCode    String
+  stopOrderNo     Int
+  /// Amount 1/2/3 meaning unknown (UQ-07)
+  amount1Cents    Int
+  amount2Cents    Int
+  amount3Cents    Int
+  paidAmountCents Int      @default(0)
+  priority        Int
+  recType         String
+  percent         Float
+  season          Int
+  importJobId     String?  @db.Uuid
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  grower   Grower   @relation(fields: [growerNo], references: [growerNo], onDelete: Restrict)
+  creditor Creditor @relation(fields: [creditorCode], references: [code], onDelete: Restrict)
+
+  @@unique([fileDate, stopOrderNo, growerNo, creditorCode])
+  @@index([growerNo])
+  @@index([creditorCode])
+  @@map("stop_orders")
+}
+
+// ── Internal ERP — receiving and bale management (Phase 5) ───────────────────
+enum ErpTransporterNoteState {
+  OPEN
+  COMPLETED
+}
+
+/// Manual 03/04/05. The manuals' status bar also shows "Laying" (UQ-02) — not modelled.
+enum ErpDeliveryNoteState {
+  OPEN
+  TICKETS_PRINTING
+  CHECKED
+  LAID
+}
+
+/// Transporter delivery note (TDN): one vehicle, one or more growers' bales. Completing it creates a grower delivery note per grower.
+model TransporterNote {
+  /// tdn-0000001
+  id              String                  @id
+  /// TDN0000001
+  docNo           String                  @unique
+  state           ErpTransporterNoteState @default(OPEN)
+  sellingPointId  String
+  transporterName String
+  idNumber        String
+  /// spaces removed
+  vehicleReg      String
+  phone           String
+  permitNo        String?
+  createdBy       String?                 @db.Uuid
+  createdAt       DateTime                @default(now())
+  completedAt     DateTime?
+  isDemo          Boolean                 @default(false)
+
+  lines         TransporterNoteLine[]
+  deliveryNotes DeliveryNote[]
+
+  @@index([sellingPointId, state])
+  @@map("transporter_notes")
+}
+
+/// One grower's declared bales on a transporter note. `position` keeps the order they were added (it decides the GDN numbering, UQ-26).
+model TransporterNoteLine {
+  id        String  @id @default(uuid()) @db.Uuid
+  noteId    String
+  position  Int
+  growerNo  String
+  /// receiving row/location, "A"
+  location  String
+  bales     Int
+  saleDay   Int
+  saleMonth Int
+  /// set when the note is completed
+  gdnId     String?
+
+  note   TransporterNote @relation(fields: [noteId], references: [id], onDelete: Cascade)
+  grower Grower          @relation(fields: [growerNo], references: [growerNo], onDelete: Restrict)
+
+  @@index([noteId, position])
+  @@index([growerNo, saleMonth, saleDay])
+  @@map("transporter_note_lines")
+}
+
+/// Grower delivery note (GDN): one grower's bales from one transporter note. Open → Tickets Printing (delivery complete) → Checked → Laid.
+model DeliveryNote {
+  /// gdn-0000005
+  id                 String               @id
+  /// GDN0000005
+  docNo              String               @unique
+  transporterNoteId  String?
+  growerNo           String
+  location           String
+  /// floor row (set at floor summary)
+  row                Int?
+  balesDeclared      Int
+  state              ErpDeliveryNoteState @default(OPEN)
+  sellingPointId     String
+  sellingDate        DateTime             @db.Date
+  season             Int
+  floorSale          Int                  @default(1)
+  startBarcode       String?
+  lotHighest         Int?
+  lotLowest          Int?
+  /// Set when the grower delivery is completed (Manual 03 Step 5): Open → Tickets Printing.
+  deliveryClosedAt   DateTime?
+  ticketsConfirmedAt DateTime?
+  isDemo             Boolean              @default(false)
+  createdAt          DateTime             @default(now())
+  updatedAt          DateTime             @updatedAt
+
+  transporterNote TransporterNote? @relation(fields: [transporterNoteId], references: [id], onDelete: Restrict)
+  grower          Grower           @relation(fields: [growerNo], references: [growerNo], onDelete: Restrict)
+  bales           FloorBale[]
+  ticketEvents    TicketEvent[]
+
+  @@index([growerNo, state])
+  @@index([sellingPointId, state])
+  @@index([season])
+  @@map("delivery_notes")
+}
+
+/// A bale captured at receiving (the floor's own record; `Bale` is the Buyer Portal's). A scale barcode is "consumed" while a NON-ejected
+/// bale carries it (partial unique index in the migration).
+model FloorBale {
+  /// bale-123
+  id              String    @id
+  /// 2609170001
+  scaleBarcode    String
+  /// 1000001013 (10 chars, check character last) — allocated in Phase 6
+  ticketBarcode   String?
+  growerNo        String
+  deliveryNoteId  String
+  group           Int
+  /// "3" or "12/3"
+  lot             String
+  /// kg
+  mass            Float
+  ejected         Boolean   @default(false)
+  printed         Boolean   @default(false)
+  capturedBy      String?   @db.Uuid
+  capturedAt      DateTime  @default(now())
+  isDemo          Boolean   @default(false)
+  /// Set when ticket printing is confirmed (Phase 6)
+  ticketDate      DateTime? @db.Date
+  /// Floor row and scan time (floor summary, Phase 6)
+  floorRow        Int?
+  scannedAt       DateTime?
+  /// The sale created when the delivery's floor summary completed
+  saleId          String?
+  /// Data capture (Phase 7, Manual 06): classification ...
+  timbGrade       String?
+  hessianOwner    String?
+  /// ... e-Buying ...
+  buyerCode       String?
+  buyerGrade      String?
+  /// US cents per kg
+  priceCents      Int?
+  saleCode        String?
+  /// ... and the second, blind capture from the buyer's batch sheet
+  batchPriceCents Int?
+  /// Floor dispatch (Phase 10): the dispatch note this bale is loaded on, if any
+  dispatchNoteId  String?
+
+  deliveryNote DeliveryNote       @relation(fields: [deliveryNoteId], references: [id], onDelete: Restrict)
+  grower       Grower             @relation(fields: [growerNo], references: [growerNo], onDelete: Restrict)
+  sale         Sale?              @relation(fields: [saleId], references: [id], onDelete: Restrict)
+  dispatchNote FloorDispatchNote? @relation(fields: [dispatchNoteId], references: [id], onDelete: Restrict)
+
+  @@index([deliveryNoteId])
+  @@index([growerNo])
+  @@index([scaleBarcode])
+  @@index([dispatchNoteId])
+  @@map("floor_bales")
+}
+
+/// A weigh event from the scale. No scale is connected yet: development readings come from the simulator (never in production).
+model ScaleReading {
+  scaleBarcode String   @id
+  mass         Float
+  weighedAt    DateTime @default(now())
+  scaleId      String   @default("SCALE-1")
+  isDemo       Boolean  @default(false)
+
+  @@map("scale_readings")
+}
+
+// ── Internal ERP — tickets and floor summary (Phase 6) ───────────────────────
+enum ErpTicketEventKind {
+  ALLOCATE
+  PRINT
+  REPRINT
+  CONFIRM
+  REVERSE
+  INTERRUPT
+}
+
+enum ErpFloorScanResult {
+  OK
+  DUPLICATE
+  INVALID
+}
+
+enum ErpSaleState {
+  DRAFT
+  BALANCED
+  PROCESSED
+}
+
+enum ErpPriceBatchState {
+  DRAFT
+  POSTED
+}
+
+/// What happened to a delivery's tickets (allocate, print, confirm, reverse, interrupt). No printer is connected: "print" is a record only.
+model TicketEvent {
+  id     String             @id @default(uuid()) @db.Uuid
+  gdnId  String
+  kind   ErpTicketEventKind
+  at     DateTime           @default(now())
+  userId String?            @db.Uuid
+  detail String
+
+  deliveryNote DeliveryNote @relation(fields: [gdnId], references: [id], onDelete: Restrict)
+
+  @@index([gdnId, at])
+  @@map("ticket_events")
+}
+
+/// "Your next barcode is saved automatically": each user's own roll position (Manual 04).
+model UserNextBarcode {
+  userId    String   @id @db.Uuid
+  barcode   String
+  updatedAt DateTime @updatedAt
+
+  @@map("user_next_barcodes")
+}
+
+/// A successful floor scan. A refused scan is returned to the scanner as an error and is not stored (as in the mock).
+model FloorScan {
+  id       String             @id @default(uuid()) @db.Uuid
+  barcode  String
+  row      Int?
+  saleRoom String
+  at       DateTime           @default(now())
+  userId   String?            @db.Uuid
+  result   ErpFloorScanResult @default(OK)
+  message  String
+
+  @@index([at])
+  @@map("floor_scans")
+}
+
+/// The grower's floor summary, created when the last bale of a delivery is scanned (Manual 05).
+model FloorSummary {
+  /// fs-0004
+  id             String   @id
+  gdnId          String   @unique
+  growerNo       String
+  sellingPointId String
+  sellingDate    DateTime @db.Date
+  season         Int
+  district       Int
+  row            Int
+  groupFirst     Int
+  groupLast      Int
+  totalBales     Int
+  unbooked       Int
+  /// "07:30:25" (meaning unclear, UQ-10)
+  sellingTime    String?
+  isDemo         Boolean  @default(false)
+  createdAt      DateTime @default(now())
+
+  @@index([growerNo, sellingDate])
+  @@index([sellingDate])
+  @@map("floor_summaries")
+}
+
+/// A grower's sale of one delivery. Created as a DRAFT when the floor summary completes; Phase 7+ takes it through balancing and processing.
+model Sale {
+  /// sale-4
+  id             String       @id
+  /// "Salesmaster 4"
+  refNo          Int          @unique
+  /// "Sale 1"
+  saleNo         Int
+  growerNo       String
+  sellingPointId String
+  /// EL
+  floorCode      String
+  saleDate       DateTime     @db.Date
+  gdnId          String       @unique
+  priceBatchId   String?
+  status         ErpSaleState @default(DRAFT)
+  released       Boolean      @default(false)
+  releasedAt     DateTime?
+  releasedBy     String?      @db.Uuid
+  payBatchNo     Int?
+  zwgPaymentRef  String?
+  usdPaymentRef  String?
+  balancedAt     DateTime?
+  balancedBy     String?      @db.Uuid
+  processedAt    DateTime?
+  processedBy    String?      @db.Uuid
+  isDemo         Boolean      @default(false)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  bales      FloorBale[]
+  priceBatch PriceBatch?
+  deductions Deduction[]
+  payBatch   PayBatch?   @relation(fields: [payBatchNo], references: [no], onDelete: Restrict)
+
+  @@index([saleDate, status])
+  @@index([growerNo])
+  @@map("sales")
+}
+
+/// The price capture batch of a sale (Manual 06): "Batch 4".
+model PriceBatch {
+  /// batch-4
+  id             String             @id
+  refNo          Int                @unique
+  saleId         String             @unique
+  growerNo       String
+  saleNo         Int
+  sellingDate    DateTime           @db.Date
+  sellingPointId String
+  status         ErpPriceBatchState @default(DRAFT)
+  postedBy       String?            @db.Uuid
+  postedAt       DateTime?
+  lastUpdatedBy  String?            @db.Uuid
+  isDemo         Boolean            @default(false)
+  createdAt      DateTime           @default(now())
+
+  sale Sale @relation(fields: [saleId], references: [id], onDelete: Restrict)
+
+  @@index([sellingDate, status])
+  @@map("price_batches")
+}
+
+// ── Internal ERP — approvals (Phase 7) ───────────────────────────────────────
+enum ErpApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+/// A request that someone other than the requester must decide (brief Module 8). What creates approvals at Ethical is not documented (UQ-06).
+model Approval {
+  /// apr-0001
+  id             String            @id
+  /// APR-0001
+  ref            String            @unique
+  entityType     String
+  entityId       String
+  entityRef      String
+  action         String
+  requestedBy    String            @db.Uuid
+  requestReason  String
+  requestedAt    DateTime          @default(now())
+  status         ErpApprovalStatus @default(PENDING)
+  decidedBy      String?           @db.Uuid
+  decisionReason String?
+  decidedAt      DateTime?
+
+  @@index([status, requestedAt])
+  @@index([entityId])
+  @@map("approvals")
+}
+
+// ── Internal ERP — stop orders and deductions (Phase 8) ──────────────────────
+enum ErpDeductionSource {
+  GROWER_CHARGE
+  INTERNAL_INVOICE
+  MERCHANT_LOAN
+  TIMB_INVOICE
+  TIMB_STOP_ORDER
+}
+
+enum ErpDebtStatus {
+  OPEN
+  SETTLED
+}
+
+/// A statutory or floor charge (Floor Commission, Govt Levy ...). HOW a charge is computed is not documented (UQ-05): until it is, the
+/// only amounts are the illustrative fixed per-grower ones in `GrowerChargeAmount`, and every deduction line they produce says so.
+model GrowerCharge {
+  code         String  @id
+  name         String
+  creditorCode String
+  /// order within the "statutory and floor charges" group
+  order        Int
+  currency     String  @default("USD")
+  active       Boolean @default(true)
+  isDemo       Boolean @default(false)
+
+  creditor Creditor             @relation(fields: [creditorCode], references: [code], onDelete: Restrict)
+  amounts  GrowerChargeAmount[]
+
+  @@map("grower_charges")
+}
+
+/// ILLUSTRATIVE fixed amount of a charge for one grower (UQ-05). Not a formula.
+model GrowerChargeAmount {
+  chargeCode  String
+  growerNo    String
+  amountCents Int
+
+  charge GrowerCharge @relation(fields: [chargeCode], references: [code], onDelete: Cascade)
+  grower Grower       @relation(fields: [growerNo], references: [growerNo], onDelete: Restrict)
+
+  @@id([chargeCode, growerNo])
+  @@map("grower_charge_amounts")
+}
+
+model InternalInvoice {
+  /// inv-1
+  id           String        @id
+  growerNo     String
+  creditorCode String
+  description  String
+  amountCents  Int
+  currency     String        @default("USD")
+  status       ErpDebtStatus @default(OPEN)
+  isDemo       Boolean       @default(false)
+  createdAt    DateTime      @default(now())
+
+  grower   Grower   @relation(fields: [growerNo], references: [growerNo], onDelete: Restrict)
+  creditor Creditor @relation(fields: [creditorCode], references: [code], onDelete: Restrict)
+
+  @@index([growerNo, status])
+  @@map("internal_invoices")
+}
+
+model MerchantLoan {
+  /// loan-1
+  id           String        @id
+  growerNo     String
+  creditorCode String
+  balanceCents Int
+  currency     String        @default("USD")
+  status       ErpDebtStatus @default(OPEN)
+  isDemo       Boolean       @default(false)
+  createdAt    DateTime      @default(now())
+
+  grower   Grower   @relation(fields: [growerNo], references: [growerNo], onDelete: Restrict)
+  creditor Creditor @relation(fields: [creditorCode], references: [code], onDelete: Restrict)
+
+  @@index([growerNo, status])
+  @@map("merchant_loans")
+}
+
+/// One Stop Order Processing run. How pay batch numbers are assigned is not documented (UQ-06): one floor-wide counter.
+model PayBatch {
+  no             Int      @id
+  sellingPointId String
+  saleDate       DateTime @db.Date
+  createdAt      DateTime @default(now())
+  createdBy      String?  @db.Uuid
+
+  sales      Sale[]
+  deductions Deduction[]
+  schedules  PaymentSchedule[]
+
+  @@index([sellingPointId, saleDate])
+  @@map("pay_batches")
+}
+
+/// A posted deduction line (never edited; a reversal is a separate, undocumented process — UQ-06).
+model Deduction {
+  id           String             @id @default(uuid()) @db.Uuid
+  saleId       String
+  growerNo     String
+  source       ErpDeductionSource
+  /// 1–5, the documented processing order
+  sequence     Int
+  creditorCode String
+  creditorName String
+  description  String
+  currency     String
+  amountCents  Int
+  paidCents    Int
+  payBatchNo   Int
+  sellingDate  DateTime           @db.Date
+  isDemoAmount Boolean            @default(false)
+  createdAt    DateTime           @default(now())
+
+  sale     Sale     @relation(fields: [saleId], references: [id], onDelete: Restrict)
+  payBatch PayBatch @relation(fields: [payBatchNo], references: [no], onDelete: Restrict)
+
+  @@index([saleId, sequence])
+  @@index([payBatchNo])
+  @@index([sellingDate])
+  @@map("deductions")
+}
+
+// ── Internal ERP — grower payments (Phase 9) ─────────────────────────────────
+enum ErpScheduleStatus {
+  DRAFT
+  GENERATED
+  SUBMITTED
+  PARTIALLY_PAID
+  PAID
+  FAILED
+}
+
+enum ErpPaymentLineStatus {
+  PENDING
+  SUBMITTED
+  PAID
+  FAILED
+}
+
+enum ErpPaymentTxKind {
+  SCHEDULE_GENERATED
+  CSV_DOWNLOADED
+  CLOUDPAY_SUBMITTED_MOCK
+  CONFIRMED
+  FAILED
+  RECONCILED_NOTE
+}
+
+/// A payment schedule for one pay batch and currency (Manual 08). One live (non-Failed) schedule per pay batch + currency (partial unique
+/// index in the migration). Schedules are never edited into something else or deleted: status follows the lines.
+model PaymentSchedule {
+  /// psch-1001-usd
+  id             String            @id
+  /// PSCH-1001-USD
+  ref            String            @unique
+  payBatchNo     Int
+  currency       String
+  invoicesDate   DateTime          @db.Date
+  sellingPointId String
+  status         ErpScheduleStatus @default(GENERATED)
+  generatedAt    DateTime          @default(now())
+  generatedBy    String?           @db.Uuid
+  /// Growers left out, with the reason: [{growerNo, name, reason}]
+  excluded       Json              @default("[]")
+  csvFilename    String
+  csvDownloads   Int               @default(0)
+  isDemo         Boolean           @default(false)
+
+  payBatch     PayBatch              @relation(fields: [payBatchNo], references: [no], onDelete: Restrict)
+  lines        PaymentScheduleLine[]
+  transactions PaymentTransaction[]
+
+  @@index([sellingPointId, invoicesDate])
+  @@index([payBatchNo])
+  @@map("payment_schedules")
+}
+
+/// One grower's payment. `amountCents` is a BigInt: a local-currency amount (USD net × exchange rate) can exceed 32 bits.
+/// A line becomes PAID only through a verified confirmation (reference + exact amount); the reference is unique across lines.
+model PaymentScheduleLine {
+  /// pline-1001-usd-1
+  id              String               @id
+  scheduleId      String
+  growerNo        String
+  beneficiary     String
+  currency        String
+  creditAccount   String
+  amountCents     BigInt
+  debitAccount    String
+  companyName     String
+  batchReference  String
+  transactionId   String
+  bankCode        String
+  bank            String
+  branchCode      String
+  transactionType String
+  transactionDate DateTime             @db.Date
+  status          ErpPaymentLineStatus @default(PENDING)
+  failureReason   String?
+  confirmationRef String?
+  confirmedAt     DateTime?
+  confirmedBy     String?              @db.Uuid
+
+  schedule PaymentSchedule @relation(fields: [scheduleId], references: [id], onDelete: Restrict)
+  grower   Grower          @relation(fields: [growerNo], references: [growerNo], onDelete: Restrict)
+
+  @@unique([scheduleId, transactionId])
+  @@index([growerNo])
+  @@index([scheduleId, status])
+  @@map("payment_schedule_lines")
+}
+
+/// Immutable payment history (trigger in the migration): corrections are NEW rows.
+model PaymentTransaction {
+  id          String           @id @default(uuid()) @db.Uuid
+  scheduleId  String
+  lineId      String?
+  kind        ErpPaymentTxKind
+  at          DateTime         @default(now())
+  userId      String?          @db.Uuid
+  reference   String?
+  amountCents BigInt?
+  note        String
+
+  schedule PaymentSchedule @relation(fields: [scheduleId], references: [id], onDelete: Restrict)
+
+  @@index([scheduleId, at])
+  @@map("payment_transactions")
+}
+
+// ── Internal ERP — floor dispatch (Phase 10) ─────────────────────────────────
+enum ErpDispatchState {
+  DRAFT
+  POSTED
+  CANCELLED
+}
+
+/// A floor dispatch note (Manual 09): the load of bales sent to a warehouse. (`Dispatch` is the Buyer Portal's.) Notes are never deleted:
+/// a draft is cancelled with a reason, a posted note is reset to draft by a supervisor.
+model FloorDispatchNote {
+  /// fldn-202609-0001
+  id                 String           @id
+  /// FLDN/2026/09/0001
+  ref                String           @unique
+  state              ErpDispatchState @default(DRAFT)
+  warehouseCode      String
+  product            String           @default("GREEN")
+  noTransportDetails Boolean          @default(false)
+  transportName      String?
+  truckReg           String?
+  driver             String?
+  driverNationalId   String?
+  driverCell         String?
+  totalBales         Int              @default(0)
+  totalMass          Float            @default(0)
+  createdBy          String?          @db.Uuid
+  createdAt          DateTime         @default(now())
+  /// Loading finished ("Done") — still Draft until posted
+  loadingDoneAt      DateTime?
+  dispatchDate       DateTime?        @db.Date
+  postedBy           String?          @db.Uuid
+  postedAt           DateTime?
+  cancelReason       String?
+  cancelledBy        String?          @db.Uuid
+  cancelledAt        DateTime?
+  /// The bales this note held when it was cancelled (they are released; the note keeps the record)
+  cancelledBaleIds   String[]         @default([])
+  mobileCreated      Boolean          @default(false)
+  isDemo             Boolean          @default(false)
+
+  warehouse FloorWarehouse   @relation(fields: [warehouseCode], references: [code], onDelete: Restrict)
+  bales     FloorBale[]
+  exports   ShipmentExport[]
+
+  @@index([state, createdAt])
+  @@index([warehouseCode])
+  @@map("floor_dispatch_notes")
+}
+
+/// A generated warehouse shipment file. History is never overwritten (a new file is a new row). The column layout is a demo format (UQ-12).
+model ShipmentExport {
+  id             String   @id @default(uuid()) @db.Uuid
+  dispatchNoteId String
+  filename       String
+  generatedAt    DateTime @default(now())
+  generatedBy    String?  @db.Uuid
+  rowCount       Int
+  csv            String
+  isMockFormat   Boolean  @default(true)
+
+  dispatchNote FloorDispatchNote @relation(fields: [dispatchNoteId], references: [id], onDelete: Restrict)
+
+  @@unique([dispatchNoteId, filename])
+  @@index([dispatchNoteId, generatedAt])
+  @@map("shipment_exports")
+}
+
+/// Floor-wide document counters (TDN, GDN, sale ref, pay batch …) — scope "" = global, or e.g. "2026-11" for monthly ones.
+/// Incremented atomically (`UPDATE … RETURNING`), so two concurrent requests never get the same number.
+model ErpSequence {
+  key   String
+  scope String @default("")
+  value Int    @default(0)
+
+  @@id([key, scope])
+  @@map("erp_sequences")
+}
+
+/// Editable ERP settings (packages/shared/src/settings-registry.ts). One row per key; a missing row means "documented default".
+model ErpSetting {
+  key       String   @id
+  value     Json
+  updatedBy String?  @db.Uuid
+  updatedAt DateTime @updatedAt
+
+  @@map("erp_settings")
 }
 
 model BuyerOrganisation {
@@ -236,6 +1295,10 @@ model BuyerOrganisation {
   code           String         @unique
   name           String
   registrationNo String?
+  /// Tax / VAT number printed on the letterhead.
+  taxNo          String?
+  /// The LOGO document printed on the letterhead (null: the letterhead is text only).
+  logoDocumentId String?        @db.Uuid
   address        String?
   contactPerson  String?
   phone          String?
@@ -244,20 +1307,20 @@ model BuyerOrganisation {
   createdAt      DateTime       @default(now())
   updatedAt      DateTime       @updatedAt
 
-  users              BuyerUser[]
-  documents          Document[]
-  imports            FlowDiskImport[]
-  invoices           BuyerInvoice[]
-  purchases          Purchase[]
-  bales              Bale[]
-  receivingSessions  ReceivingSession[]
-  warehouses         Warehouse[]
+  users               BuyerUser[]
+  documents           Document[]
+  imports             FlowDiskImport[]
+  invoices            BuyerInvoice[]
+  purchases           Purchase[]
+  bales               Bale[]
+  receivingSessions   ReceivingSession[]
+  warehouses          Warehouse[]
   processingCompanies ProcessingCompany[]
-  dispatches         Dispatch[]
-  returns            ProcessingReturn[]
-  shipments          BuyerShipment[]
-  shipmentImports    BuyerShipmentImport[]
-  reconciliations    PurchaseReconciliation[]
+  dispatches          Dispatch[]
+  returns             ProcessingReturn[]
+  shipments           BuyerShipment[]
+  shipmentImports     BuyerShipmentImport[]
+  reconciliations     PurchaseReconciliation[]
 
   @@map("buyer_organisations")
 }
@@ -342,8 +1405,8 @@ model ReferenceSequence {
 
 // ── Documents ─────────────────────────────────────────────────────────────────
 model Document {
-  id                  String       @id @default(uuid()) @db.Uuid
-  buyerOrganisationId String?      @db.Uuid
+  id                  String         @id @default(uuid()) @db.Uuid
+  buyerOrganisationId String?        @db.Uuid
   kind                DocumentKind
   filename            String
   mimeType            String
@@ -352,8 +1415,8 @@ model Document {
   /// Opaque key understood by the DocumentStorage driver (local path or blob URL).
   storageKey          String
   createdByType       PrincipalType?
-  createdById         String?      @db.Uuid
-  createdAt           DateTime     @default(now())
+  createdById         String?        @db.Uuid
+  createdAt           DateTime       @default(now())
 
   organisation BuyerOrganisation? @relation(fields: [buyerOrganisationId], references: [id])
 
@@ -418,15 +1481,15 @@ model FlowDiskImport {
 }
 
 model ImportRowIssue {
-  id         String              @id @default(uuid()) @db.Uuid
-  importId   String              @db.Uuid
-  rowNumber  Int
-  kind       ImportIssueKind
-  severity   ImportIssueSeverity @default(ERROR)
-  field      String?
-  message    String
-  raw        Json?
-  resolved   Boolean             @default(false)
+  id        String              @id @default(uuid()) @db.Uuid
+  importId  String              @db.Uuid
+  rowNumber Int
+  kind      ImportIssueKind
+  severity  ImportIssueSeverity @default(ERROR)
+  field     String?
+  message   String
+  raw       Json?
+  resolved  Boolean             @default(false)
 
   import FlowDiskImport @relation(fields: [importId], references: [id], onDelete: Cascade)
 
@@ -461,7 +1524,7 @@ model BuyerInvoice {
   documentId          String?  @db.Uuid
   createdAt           DateTime @default(now())
 
-  organisation BuyerOrganisation @relation(fields: [buyerOrganisationId], references: [id])
+  organisation BuyerOrganisation     @relation(fields: [buyerOrganisationId], references: [id])
   charges      InvoiceCharge[]
   gradeSummary InvoiceGradeSummary[]
   purchase     Purchase?
@@ -517,12 +1580,13 @@ model Purchase {
   receivingStatus     PurchaseReceivingStatus @default(NOT_STARTED)
   createdAt           DateTime                @default(now())
 
-  organisation BuyerOrganisation @relation(fields: [buyerOrganisationId], references: [id])
-  invoice      BuyerInvoice      @relation(fields: [invoiceId], references: [id])
+  organisation   BuyerOrganisation       @relation(fields: [buyerOrganisationId], references: [id])
+  invoice        BuyerInvoice            @relation(fields: [invoiceId], references: [id])
   import         FlowDiskImport?
   bales          Bale[]
   sessions       ReceivingSession[]
   shipments      BuyerShipment[]
+  shortfalls     BaleShortfall[]
   reconciliation PurchaseReconciliation?
 
   @@unique([buyerOrganisationId, reference])
@@ -531,21 +1595,60 @@ model Purchase {
 }
 
 model PurchaseReconciliation {
-  id                  String                      @id @default(uuid()) @db.Uuid
-  buyerOrganisationId String                      @db.Uuid
-  purchaseId          String                      @unique @db.Uuid
+  id                  String                       @id @default(uuid()) @db.Uuid
+  buyerOrganisationId String                       @db.Uuid
+  purchaseId          String                       @unique @db.Uuid
   status              PurchaseReconciliationStatus @default(AWAITING_SHIPMENTS)
   snapshot            Json?
-  closedById          String?                     @db.Uuid
+  closedById          String?                      @db.Uuid
   closedAt            DateTime?
-  createdAt           DateTime                    @default(now())
-  updatedAt           DateTime                    @updatedAt
+  createdAt           DateTime                     @default(now())
+  updatedAt           DateTime                     @updatedAt
 
   organisation BuyerOrganisation @relation(fields: [buyerOrganisationId], references: [id])
   purchase     Purchase          @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
 
   @@index([buyerOrganisationId, status])
   @@map("purchase_reconciliations")
+}
+
+/// A bale that was bought but is missing: never dispatched, lost on the road, or not received at the warehouse. A supervisor investigates
+/// (where it went and why), resolves it as FOUND or LOST, and approves; only an APPROVED shortfall stops blocking the shipment/purchase.
+/// One un-approved shortfall per bale at a time (partial unique index in the migration); approved ones stay as history.
+model BaleShortfall {
+  id                  String           @id @default(uuid()) @db.Uuid
+  buyerOrganisationId String           @db.Uuid
+  purchaseId          String           @db.Uuid
+  baleId              String           @db.Uuid
+  /// The shipment the bale was on, when it was dispatched.
+  shipmentId          String?          @db.Uuid
+  reason              ShortfallReason
+  status              ShortfallStatus  @default(OPEN)
+  outcome             ShortfallOutcome?
+  /// Where it went / why — written during the investigation.
+  note                String?
+  resolutionNote      String?
+  approvalNote        String?
+  raisedById          String           @db.Uuid
+  raisedAt            DateTime         @default(now())
+  investigatedById    String?          @db.Uuid
+  investigatedAt      DateTime?
+  resolvedById        String?          @db.Uuid
+  resolvedAt          DateTime?
+  approvedById        String?          @db.Uuid
+  approvedAt          DateTime?
+  /// The approver was also the one who resolved it (allowed only when nobody else could approve).
+  selfApproved        Boolean          @default(false)
+  updatedAt           DateTime         @updatedAt
+
+  purchase Purchase       @relation(fields: [purchaseId], references: [id])
+  bale     Bale           @relation(fields: [baleId], references: [id])
+  shipment BuyerShipment? @relation(fields: [shipmentId], references: [id])
+
+  @@index([buyerOrganisationId, status])
+  @@index([purchaseId, status])
+  @@index([baleId])
+  @@map("bale_shortfalls")
 }
 
 // ── Bales (individual traceable inventory records) ────────────────────────────
@@ -574,18 +1677,20 @@ model Bale {
   createdAt           DateTime   @default(now())
   updatedAt           DateTime   @updatedAt
 
-  organisation     BuyerOrganisation @relation(fields: [buyerOrganisationId], references: [id])
-  purchase         Purchase          @relation(fields: [purchaseId], references: [id])
-  warehouse        Warehouse?        @relation(fields: [currentWarehouseId], references: [id])
-  bay              Bay?              @relation(fields: [currentBayId], references: [id])
-  row              WarehouseRow?     @relation(fields: [currentRowId], references: [id])
-  events           BaleEvent[]
-  movements        BaleMovement[]
-  scans            ReceivingScan[]
-  dispatchBales    DispatchBale[]
-  shipmentBales    BuyerShipmentBale[]
-  lineageAsOriginal BaleLineage[]    @relation("OriginalBale")
-  lineageAsNew     BaleLineage[]     @relation("NewBale")
+  organisation      BuyerOrganisation   @relation(fields: [buyerOrganisationId], references: [id])
+  purchase          Purchase            @relation(fields: [purchaseId], references: [id])
+  warehouse         Warehouse?          @relation(fields: [currentWarehouseId], references: [id])
+  bay               Bay?                @relation(fields: [currentBayId], references: [id])
+  row               WarehouseRow?       @relation(fields: [currentRowId], references: [id])
+  events            BaleEvent[]
+  movements         BaleMovement[]
+  scans             ReceivingScan[]
+  dispatchBales     DispatchBale[]
+  shipmentBales     BuyerShipmentBale[]
+  shortfalls        BaleShortfall[]
+  blendReservations BlendReservation[]
+  lineageAsOriginal BaleLineage[]       @relation("OriginalBale")
+  lineageAsNew      BaleLineage[]       @relation("NewBale")
 
   @@unique([season, barcode])
   @@index([buyerOrganisationId, status])
@@ -617,9 +1722,9 @@ model ReceivingSession {
   reconciliation      Json?
   reportDocumentId    String?                @db.Uuid
 
-  organisation BuyerOrganisation @relation(fields: [buyerOrganisationId], references: [id])
-  purchase     Purchase          @relation(fields: [purchaseId], references: [id])
-  shipment     BuyerShipment?   @relation(fields: [shipmentId], references: [id])
+  organisation BuyerOrganisation    @relation(fields: [buyerOrganisationId], references: [id])
+  purchase     Purchase             @relation(fields: [purchaseId], references: [id])
+  shipment     BuyerShipment?       @relation(fields: [shipmentId], references: [id])
   scans        ReceivingScan[]
   exceptions   ReceivingException[]
 
@@ -682,39 +1787,45 @@ model ReceivingException {
 }
 
 model BuyerShipment {
-  id                    String              @id @default(uuid()) @db.Uuid
-  buyerOrganisationId   String              @db.Uuid
-  purchaseId            String              @db.Uuid
-  reference             String
-  dispatchDate          DateTime            @db.Date
-  dispatchLocation      String?
-  destinationWarehouseId String             @db.Uuid
-  expectedArrivalAt     DateTime?
-  truckRegistration     String
-  trailerRegistration   String?
-  driverName            String
-  driverPhone           String?
-  transporter           String?
-  notes                 String?
-  status                BuyerShipmentStatus @default(IN_TRANSIT)
-  expectedBales         Int
-  expectedMassKg        Decimal             @db.Decimal(12, 1)
-  arrivedAt             DateTime?
-  arrivedById           String?             @db.Uuid
+  id                      String              @id @default(uuid()) @db.Uuid
+  buyerOrganisationId     String              @db.Uuid
+  purchaseId              String              @db.Uuid
+  reference               String
+  dispatchDate            DateTime            @db.Date
+  dispatchLocation        String?
+  destinationWarehouseId  String              @db.Uuid
+  expectedArrivalAt       DateTime?
+  truckRegistration       String
+  trailerRegistration     String?
+  driverName              String
+  driverPhone             String?
+  transporter             String?
+  notes                   String?
+  status                  BuyerShipmentStatus @default(IN_TRANSIT)
+  /// Truck capacity in bales (the clerk enters it); null for shipments that arrived by file import
+  maxBales                Int?
+  driverNationalId        String?
+  dispatchedAt            DateTime?
+  dispatchedById          String?             @db.Uuid
+  expectedBales           Int
+  expectedMassKg          Decimal             @db.Decimal(12, 1)
+  arrivedAt               DateTime?
+  arrivedById             String?             @db.Uuid
   actualTruckRegistration String?
-  arrivalNotes          String?
-  confirmedAt           DateTime?
-  allocatedAt           DateTime?
-  createdById           String              @db.Uuid
-  createdAt             DateTime            @default(now())
-  updatedAt             DateTime            @updatedAt
+  arrivalNotes            String?
+  confirmedAt             DateTime?
+  allocatedAt             DateTime?
+  createdById             String              @db.Uuid
+  createdAt               DateTime            @default(now())
+  updatedAt               DateTime            @updatedAt
 
-  organisation BuyerOrganisation @relation(fields: [buyerOrganisationId], references: [id])
-  purchase     Purchase          @relation(fields: [purchaseId], references: [id])
-  destinationWarehouse Warehouse @relation(fields: [destinationWarehouseId], references: [id])
-  bales        BuyerShipmentBale[]
-  sessions     ReceivingSession[]
-  imports      BuyerShipmentImport[]
+  organisation         BuyerOrganisation     @relation(fields: [buyerOrganisationId], references: [id])
+  purchase             Purchase              @relation(fields: [purchaseId], references: [id])
+  destinationWarehouse Warehouse             @relation(fields: [destinationWarehouseId], references: [id])
+  bales                BuyerShipmentBale[]
+  sessions             ReceivingSession[]
+  imports              BuyerShipmentImport[]
+  shortfalls           BaleShortfall[]
 
   @@unique([buyerOrganisationId, reference])
   @@index([buyerOrganisationId, status])
@@ -723,11 +1834,11 @@ model BuyerShipment {
 }
 
 model BuyerShipmentBale {
-  id                  String                @id @default(uuid()) @db.Uuid
-  buyerOrganisationId String                @db.Uuid
-  shipmentId          String                @db.Uuid
-  baleId              String                @db.Uuid
-  massKgAtDispatch    Decimal               @db.Decimal(10, 1)
+  id                  String                  @id @default(uuid()) @db.Uuid
+  buyerOrganisationId String                  @db.Uuid
+  shipmentId          String                  @db.Uuid
+  baleId              String                  @db.Uuid
+  massKgAtDispatch    Decimal                 @db.Decimal(10, 1)
   status              BuyerShipmentBaleStatus @default(EXPECTED)
   receivedAt          DateTime?
   allocatedAt         DateTime?
@@ -743,20 +1854,20 @@ model BuyerShipmentBale {
 }
 
 model BuyerShipmentImport {
-  id                    String                    @id @default(uuid()) @db.Uuid
-  buyerOrganisationId   String                    @db.Uuid
-  reference             String
-  filename              String
-  content               String
-  metadata              Json
-  rows                  Json
-  recordCount           Int
-  validCount            Int
-  invalidCount          Int
-  status                BuyerShipmentImportStatus @default(STAGED)
-  shipmentId            String?                   @db.Uuid
-  createdAt             DateTime                  @default(now())
-  confirmedAt           DateTime?
+  id                  String                    @id @default(uuid()) @db.Uuid
+  buyerOrganisationId String                    @db.Uuid
+  reference           String
+  filename            String
+  content             String
+  metadata            Json
+  rows                Json
+  recordCount         Int
+  validCount          Int
+  invalidCount        Int
+  status              BuyerShipmentImportStatus @default(STAGED)
+  shipmentId          String?                   @db.Uuid
+  createdAt           DateTime                  @default(now())
+  confirmedAt         DateTime?
 
   organisation BuyerOrganisation @relation(fields: [buyerOrganisationId], references: [id])
   shipment     BuyerShipment?    @relation(fields: [shipmentId], references: [id])
@@ -777,9 +1888,9 @@ model Warehouse {
   active              Boolean       @default(true)
   createdAt           DateTime      @default(now())
 
-  organisation BuyerOrganisation @relation(fields: [buyerOrganisationId], references: [id])
-  bays         Bay[]
-  bales        Bale[]
+  organisation      BuyerOrganisation @relation(fields: [buyerOrganisationId], references: [id])
+  bays              Bay[]
+  bales             Bale[]
   incomingShipments BuyerShipment[]
 
   @@unique([buyerOrganisationId, code])
@@ -794,7 +1905,7 @@ model Bay {
   name                String?
   active              Boolean @default(true)
 
-  warehouse Warehouse       @relation(fields: [warehouseId], references: [id], onDelete: Cascade)
+  warehouse Warehouse      @relation(fields: [warehouseId], references: [id], onDelete: Cascade)
   rows      WarehouseRow[]
   bales     Bale[]
 
@@ -808,8 +1919,12 @@ model WarehouseRow {
   buyerOrganisationId String  @db.Uuid
   bayId               String  @db.Uuid
   code                String
-  /// Optional capacity in bales (for the occupancy view).
+  /// A DECK in the client's words: how many bales it holds before the next deck takes over (null: no limit).
   capacityBales       Int?
+  /// The grade this deck is set aside for (null: it takes the grade of the first bale put on it). A deck holds ONE grade at a time.
+  grade               String?
+  /// The pallet at the bottom of the deck: a label only, bales are not tracked per pallet.
+  palletLabel         String?
   active              Boolean @default(true)
 
   bay   Bay    @relation(fields: [bayId], references: [id], onDelete: Cascade)
@@ -886,6 +2001,7 @@ model ProcessingCompany {
 
   organisation BuyerOrganisation @relation(fields: [buyerOrganisationId], references: [id])
   dispatches   Dispatch[]
+  blends       Blend[]
 
   @@unique([buyerOrganisationId, name])
   @@map("processing_companies")
@@ -909,14 +2025,154 @@ model Dispatch {
   closedById          String?        @db.Uuid
   closeExplanation    String?
 
-  organisation BuyerOrganisation @relation(fields: [buyerOrganisationId], references: [id])
-  company      ProcessingCompany @relation(fields: [processingCompanyId], references: [id])
+  organisation BuyerOrganisation  @relation(fields: [buyerOrganisationId], references: [id])
+  company      ProcessingCompany  @relation(fields: [processingCompanyId], references: [id])
   bales        DispatchBale[]
   returns      ProcessingReturn[]
+  blend        Blend?
+  cartons      Carton[]
 
   @@unique([buyerOrganisationId, reference])
   @@index([buyerOrganisationId, status])
   @@map("dispatches")
+}
+
+/// One carton of processed tobacco that came back from the factory. It has its OWN barcode (C + 8 digits + a Code 39 check character, printed
+/// by the system as a label), a processed grade and a net mass, and — once scanned — a place on a deck in a processed warehouse.
+model Carton {
+  id                  String       @id @default(uuid()) @db.Uuid
+  buyerOrganisationId String       @db.Uuid
+  barcode             String       @db.VarChar(10)
+  /// The per-company sequence number the barcode was built from.
+  serial              Int
+  returnId            String       @db.Uuid
+  dispatchId          String       @db.Uuid
+  /// The processed grade, as the factory names it.
+  grade               String
+  massKg              Decimal      @db.Decimal(10, 1)
+  status              CartonStatus @default(EXPECTED)
+  currentWarehouseId  String?      @db.Uuid
+  currentBayId        String?      @db.Uuid
+  currentRowId        String?      @db.Uuid
+  storedAt            DateTime?
+  storedById          String?      @db.Uuid
+  labelPrintedAt      DateTime?
+  createdById         String       @db.Uuid
+  createdAt           DateTime     @default(now())
+  updatedAt           DateTime     @updatedAt
+
+  receipt   ProcessingReturn @relation(fields: [returnId], references: [id], onDelete: Cascade)
+  dispatch  Dispatch         @relation(fields: [dispatchId], references: [id])
+  movements CartonMovement[]
+
+  @@unique([buyerOrganisationId, barcode])
+  @@index([buyerOrganisationId, status])
+  @@index([returnId])
+  @@index([dispatchId])
+  @@index([currentWarehouseId, currentBayId, currentRowId])
+  @@map("cartons")
+}
+
+/// IMMUTABLE carton movement ledger (UPDATE/DELETE are rejected by a trigger), like the bale ledger.
+model CartonMovement {
+  id                  String          @id @default(uuid()) @db.Uuid
+  buyerOrganisationId String          @db.Uuid
+  cartonId            String          @db.Uuid
+  type                MovementType
+  toWarehouseId       String?         @db.Uuid
+  toBayId             String?         @db.Uuid
+  toRowId             String?         @db.Uuid
+  reason              String
+  performedById       String          @db.Uuid
+  performedAt         DateTime        @default(now())
+  refType             MovementRefType @default(MANUAL)
+  refId               String?         @db.Uuid
+
+  carton Carton @relation(fields: [cartonId], references: [id])
+
+  @@index([cartonId, performedAt])
+  @@map("carton_movements")
+}
+
+/// What the factory is to be sent: a recipe by grade (how many bales of each), approved by a supervisor, who reserves the oldest bales.
+model Blend {
+  id                  String      @id @default(uuid()) @db.Uuid
+  buyerOrganisationId String      @db.Uuid
+  reference           String
+  name                String
+  processingCompanyId String      @db.Uuid
+  status              BlendStatus @default(DRAFT)
+  notes               String?
+  createdById         String      @db.Uuid
+  createdAt           DateTime    @default(now())
+  updatedAt           DateTime    @updatedAt
+  submittedAt         DateTime?
+  approvedById        String?     @db.Uuid
+  approvedAt          DateTime?
+  approvalNote        String?
+  /// The approver also created the blend (allowed only when nobody else could approve).
+  selfApproved        Boolean     @default(false)
+  /// Why the last approval was refused and the recipe sent back to DRAFT.
+  sentBackNote        String?
+  pickingPrintedAt    DateTime?
+  pickingPrintedById  String?     @db.Uuid
+  collectedAt         DateTime?
+  dispatchedAt        DateTime?
+  dispatchedById      String?     @db.Uuid
+  dispatchId          String?     @unique @db.Uuid
+  cancelledAt         DateTime?
+  cancelledById       String?     @db.Uuid
+  cancelReason        String?
+
+  company      ProcessingCompany @relation(fields: [processingCompanyId], references: [id])
+  dispatch     Dispatch?         @relation(fields: [dispatchId], references: [id])
+  lines        BlendLine[]
+  reservations BlendReservation[]
+
+  @@unique([buyerOrganisationId, reference])
+  @@index([buyerOrganisationId, status])
+  @@map("blends")
+}
+
+model BlendLine {
+  id                  String @id @default(uuid()) @db.Uuid
+  buyerOrganisationId String @db.Uuid
+  blendId             String @db.Uuid
+  /// The buyer grade, as written on the bales.
+  grade               String
+  /// How many bales of the grade the blend needs.
+  bales               Int
+  position            Int    @default(0)
+
+  blend        Blend              @relation(fields: [blendId], references: [id], onDelete: Cascade)
+  reservations BlendReservation[]
+
+  @@unique([blendId, grade])
+  @@map("blend_lines")
+}
+
+/// A bale held for a blend. A bale has at most one ACTIVE reservation (partial unique index in the migration: releasedAt IS NULL); a
+/// released one (swapped out, cancelled, dispatched) stays as history.
+model BlendReservation {
+  id                  String    @id @default(uuid()) @db.Uuid
+  buyerOrganisationId String    @db.Uuid
+  blendId             String    @db.Uuid
+  blendLineId         String    @db.Uuid
+  baleId              String    @db.Uuid
+  reservedAt          DateTime  @default(now())
+  reservedById        String    @db.Uuid
+  collectedAt         DateTime?
+  collectedById       String?   @db.Uuid
+  releasedAt          DateTime?
+  releaseReason       String?
+
+  blend Blend     @relation(fields: [blendId], references: [id], onDelete: Cascade)
+  line  BlendLine @relation(fields: [blendLineId], references: [id], onDelete: Cascade)
+  bale  Bale      @relation(fields: [baleId], references: [id])
+
+  @@index([blendId])
+  @@index([baleId])
+  @@map("blend_reservations")
 }
 
 model DispatchBale {
@@ -953,10 +2209,14 @@ model ProcessingReturn {
   notes               String?
   reconciliation      Json?
   reportDocumentId    String?      @db.Uuid
+  kind                ReturnKind   @default(BALES)
+  /// CARTONS: the processed warehouse the cartons are stored in.
+  warehouseId         String?      @db.Uuid
 
   organisation BuyerOrganisation @relation(fields: [buyerOrganisationId], references: [id])
   dispatch     Dispatch          @relation(fields: [dispatchId], references: [id])
   bales        ReturnBale[]
+  cartons      Carton[]
 
   @@unique([buyerOrganisationId, reference])
   @@index([buyerOrganisationId, dispatchId])
@@ -1034,5 +2294,7 @@ model AuditLog {
   @@index([buyerOrganisationId, occurredAt])
   @@index([entityType, entityId])
   @@index([principalType, principalId])
+  @@index([occurredAt])
+  @@index([action])
   @@map("audit_logs")
 }

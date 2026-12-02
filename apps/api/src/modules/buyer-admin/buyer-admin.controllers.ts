@@ -1,9 +1,11 @@
-import { Body, Controller, Get, HttpCode, Inject, Param, Patch, Post, Query } from "@nestjs/common";
+import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Post, Query, Res } from "@nestjs/common";
+import type { Response } from "express";
 import { ApiBearerAuth, ApiOperation, ApiTags } from "@nestjs/swagger";
 import {
   companyProfileSchema,
   createBuyerUserSchema,
   createOrganisationSchema,
+  logoUploadSchema,
   pageQuerySchema,
   setOrganisationStatusSchema,
   updateBuyerUserSchema,
@@ -11,22 +13,28 @@ import {
   type CompanyProfileInput,
   type CreateBuyerUserInput,
   type CreateOrganisationInput,
+  type LogoUploadInput,
   type PageQuery,
   type SetOrganisationStatusInput,
   type UpdateBuyerUserInput,
 } from "@tobacco/validation";
-import { CurrentBuyer, CurrentStaff, RequireBuyerPermission, ReqMeta, StaffOnly, BuyerOnly, type RequestMeta } from "../../common/decorators";
+import { CurrentBuyer, CurrentStaff, RequireBuyerPermission, RequireStaffPermission, ReqMeta, BuyerOnly, type RequestMeta } from "../../common/decorators";
 import type { BuyerPrincipal, StaffPrincipal } from "../../common/principal";
 import { ZodValidationPipe } from "../../common/zod-validation.pipe";
+import { CompanyLogoService } from "./company-logo.service";
 import { BuyerAdminService } from "./buyer-admin.service";
 
 const id = new ZodValidationPipe(uuidSchema);
 const page = new ZodValidationPipe(pageQuerySchema);
 
-/** ERP staff: manage buyer companies and (on their behalf) their users. */
+/**
+ * ERP staff: manage buyer companies and (on their behalf) their users.
+ * Needs `admin.users` — being "staff" is no longer enough now that floor staff (receiving clerks, ticket clerks …) can sign in:
+ * they must never be able to create buyer companies or reset buyer users.
+ */
 @ApiTags("staff · buyer organisations")
 @ApiBearerAuth()
-@StaffOnly()
+@RequireStaffPermission("admin.users")
 @Controller("staff/buyer-organisations")
 export class StaffBuyerOrganisationsController {
   constructor(@Inject(BuyerAdminService) private readonly svc: BuyerAdminService) {}
@@ -92,7 +100,10 @@ export class StaffBuyerOrganisationsController {
 @ApiBearerAuth()
 @Controller("buyer/company")
 export class BuyerCompanyController {
-  constructor(@Inject(BuyerAdminService) private readonly svc: BuyerAdminService) {}
+  constructor(
+    @Inject(BuyerAdminService) private readonly svc: BuyerAdminService,
+    @Inject(CompanyLogoService) private readonly logo: CompanyLogoService,
+  ) {}
 
   @Get()
   @BuyerOnly()
@@ -104,6 +115,27 @@ export class BuyerCompanyController {
   @RequireBuyerPermission("buyer.company.manage")
   update(@CurrentBuyer() buyer: BuyerPrincipal, @Body(new ZodValidationPipe(companyProfileSchema)) body: CompanyProfileInput, @ReqMeta() meta: RequestMeta) {
     return this.svc.updateOrganisation(buyer, buyer.organisationId, body, meta);
+  }
+
+  /** The letterhead logo (PNG or JPEG, base64 in the body). */
+  @Post("logo")
+  @RequireBuyerPermission("buyer.company.manage")
+  setLogo(@CurrentBuyer() buyer: BuyerPrincipal, @Body(new ZodValidationPipe(logoUploadSchema)) body: LogoUploadInput, @ReqMeta() meta: RequestMeta) {
+    return this.logo.set(buyer, body, meta);
+  }
+
+  @Get("logo")
+  @BuyerOnly()
+  async getLogo(@CurrentBuyer() buyer: BuyerPrincipal, @Res() response: Response) {
+    const file = await this.logo.get(buyer);
+    response.set({ "Content-Type": file.mimeType, "Content-Length": String(file.data.length), "Cache-Control": "private, no-cache" });
+    response.send(file.data);
+  }
+
+  @Delete("logo")
+  @RequireBuyerPermission("buyer.company.manage")
+  removeLogo(@CurrentBuyer() buyer: BuyerPrincipal, @ReqMeta() meta: RequestMeta) {
+    return this.logo.remove(buyer, meta);
   }
 }
 

@@ -5,6 +5,8 @@ export const BUYER_PASSWORD = process.env.E2E_BUYER_PASSWORD ?? "Test-Password-2
 export const ACCOUNTS = {
   admin: "admin@moroz-demo.test",
   warehouse: "warehouse@moroz-demo.test",
+  dispatch: "dispatch@moroz-demo.test",
+  supervisor: "supervisor@moroz-demo.test",
   operations: "operations@moroz-demo.test",
   finance: "finance@moroz-demo.test",
   viewer: "viewer@moroz-demo.test",

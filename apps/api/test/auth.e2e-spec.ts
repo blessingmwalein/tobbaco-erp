@@ -151,12 +151,25 @@ describeDb("auth & access (real HTTP + real database)", () => {
     await expect(h.prisma.$executeRawUnsafe(`DELETE FROM audit_logs WHERE id = '${id}'::uuid`)).rejects.toThrow(/immutable ledger/);
   });
 
-  it("rate-limits repeated sign-in attempts from one address", async () => {
+  it("rate-limits repeated BUYER sign-in attempts from one address (10 a minute)", async () => {
     process.env.THROTTLE_TEST = "1";
     try {
       const statuses: number[] = [];
-      for (let i = 0; i < 14; i++) statuses.push((await h.http().post(`${API}/auth/staff/login`).send({ email: "ghost@tobacco-erp.test", password: "x" })).status);
+      for (let i = 0; i < 14; i++) statuses.push((await h.http().post(`${API}/auth/buyer/login`).send({ email: "ghost@moroz-demo.test", password: "x" })).status);
+      expect(statuses.slice(0, 10)).not.toContain(429);
       expect(statuses).toContain(429);
+    } finally {
+      delete process.env.THROTTLE_TEST;
+    }
+  });
+
+  it("allows a whole floor of staff behind one office address to sign in (60 a minute), and still stops a flood", async () => {
+    process.env.THROTTLE_TEST = "1";
+    try {
+      const statuses: number[] = [];
+      for (let i = 0; i < 64; i++) statuses.push((await h.http().post(`${API}/auth/staff/login`).send({ email: "ghost@tobacco-erp.test", password: "x" })).status);
+      expect(statuses.slice(0, 60)).not.toContain(429); // shift start: dozens of staff on one IP must not be locked out
+      expect(statuses.slice(60)).toContain(429); // a flood from one address is still refused
     } finally {
       delete process.env.THROTTLE_TEST;
     }

@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Pencil, Plus, UserCheck, UserX, Users } from "lucide-react";
+import { KeyRound, Pencil, Plus, UserCheck, UserX, Users } from "lucide-react";
 import {
   Badge,
   ConfirmDialog,
@@ -15,9 +15,11 @@ import { formatDateTime, type AppUser } from "@tobacco/shared";
 import { RequirePermission } from "@/components/page-guard";
 import { PermissionButton } from "@/lib/permissions";
 import { UserDialog } from "@/components/admin/user-dialog";
+import { ActivationLinkDialog, type LinkInfo } from "@/components/admin/activation-link-dialog";
+import { isErpApi } from "@/erp/config";
+import { useIssueUserLink, useSetUserActive } from "@/erp/hooks/admin";
 import { useSession } from "@/lib/session";
-import { useAction, useDbQuery } from "@/mock/hooks";
-import { setUserActive } from "@/mock/domain/admin";
+import { useDbQuery } from "@/mock/hooks";
 
 type Row = AppUser & { roleNames: string[]; spNames: string };
 
@@ -36,7 +38,13 @@ export default function UsersAdminPage() {
   const [editing, setEditing] = useState<AppUser | undefined>();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [toggle, setToggle] = useState<Row | null>(null);
-  const { run, isPending } = useAction(setUserActive, { success: (u) => `${u.name} ${u.active ? "reactivated" : "deactivated"}` });
+  const { run, isPending } = useSetUserActive({ success: (u) => `${u.name} ${u.active ? "reactivated" : "deactivated"}` });
+  const [linkInfo, setLinkInfo] = useState<LinkInfo | null>(null);
+  const issueLink = useIssueUserLink({ silent: false });
+  const sendLink = async (u: Row) => {
+    const res = await issueLink.run({ id: u.id });
+    if (res.ok) setLinkInfo({ userName: u.name, email: u.email, link: res.data });
+  };
 
   const rows = useMemo(
     () =>
@@ -83,9 +91,16 @@ export default function UsersAdminPage() {
       header: "Status",
       accessorFn: (r) => (r.active ? "Active" : "Inactive"),
       cell: ({ row }) => (
-        <Badge tone={row.original.active ? "success" : "outline"} dot>
-          {row.original.active ? "Active" : "Inactive"}
-        </Badge>
+        <span className="flex flex-wrap items-center gap-1.5">
+          <Badge tone={row.original.active ? "success" : "outline"} dot>
+            {row.original.active ? "Active" : "Inactive"}
+          </Badge>
+          {row.original.pendingActivation ? (
+            <Badge tone="warning" title="Invited — has not set a password yet">
+              Invited
+            </Badge>
+          ) : null}
+        </span>
       ),
     },
     {
@@ -152,6 +167,11 @@ export default function UsersAdminPage() {
             <DropdownMenuItem onSelect={() => openEdit(u)}>
               <Pencil /> Edit
             </DropdownMenuItem>
+            {isErpApi("admin") && u.active ? (
+              <DropdownMenuItem onSelect={() => void sendLink(u)} data-testid="send-user-link">
+                <KeyRound /> {u.pendingActivation ? "New activation link" : "Password reset link"}
+              </DropdownMenuItem>
+            ) : null}
             <DropdownMenuItem danger={u.active} disabled={u.id === me && u.active} onSelect={() => setToggle(u)}>
               {u.active ? <UserX /> : <UserCheck />}
               {u.active ? (u.id === me ? "Deactivate (not yourself)" : "Deactivate") : "Reactivate"}
@@ -160,7 +180,8 @@ export default function UsersAdminPage() {
         )}
       />
 
-      <UserDialog open={dialogOpen} onOpenChange={setDialogOpen} user={editing} />
+      <UserDialog open={dialogOpen} onOpenChange={setDialogOpen} user={editing} onLink={setLinkInfo} />
+      <ActivationLinkDialog info={linkInfo} onClose={() => setLinkInfo(null)} />
       <ConfirmDialog
         open={toggle !== null}
         onOpenChange={(o) => !o && setToggle(null)}

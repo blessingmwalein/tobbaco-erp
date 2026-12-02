@@ -49,8 +49,8 @@ import { GdnLink, PayBatchLink, SaleLink } from "@/components/domain/entity-link
 import { BankAccountDialog } from "@/components/growers/bank-account-dialog";
 import { RequirePermission } from "@/components/page-guard";
 import { PermissionButton } from "@/lib/permissions";
-import { useAction, useDbQuery } from "@/mock/hooks";
-import { removeGrowerBankAccount } from "@/mock/domain/timb";
+import { useDbQuery } from "@/mock/hooks";
+import { useRemoveGrowerBankAccount } from "@/erp/hooks/registers";
 
 interface Detail {
   grower: Grower;
@@ -303,7 +303,7 @@ function BankTab({ growerNo, rows }: { growerNo: string; rows: GrowerBankAccount
   const [open, setOpen] = useState(false);
   const [removing, setRemoving] = useState<GrowerBankAccount | null>(null);
   const [reason, setReason] = useState("");
-  const { run, isPending } = useAction(removeGrowerBankAccount, { success: "Bank account removed" });
+  const { run, isPending } = useRemoveGrowerBankAccount( { success: "Bank account removed" });
 
   const cols: ColumnDef<GrowerBankAccount, unknown>[] = [
     { accessorKey: "currency", header: "Currency", cell: ({ getValue }) => <Badge tone="neutral">{getValue<string>()}</Badge> },

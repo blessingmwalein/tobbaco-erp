@@ -1,7 +1,7 @@
 import { Controller, Get, Inject, Query } from "@nestjs/common";
 import { ApiBearerAuth, ApiTags } from "@nestjs/swagger";
 import { z } from "zod";
-import { StaffOnly } from "../../common/decorators";
+import { RequireStaffPermission } from "../../common/decorators";
 import { ZodValidationPipe } from "../../common/zod-validation.pipe";
 import { ENV, type Env } from "../../config/env";
 import { AppError } from "../../common/app-error";
@@ -12,10 +12,10 @@ const mailboxQuery = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(30),
 });
 
-/** ERP-staff-only utilities. */
+/** ERP-staff utilities (user administrators only — the dev mailbox shows activation links). */
 @ApiTags("staff")
 @ApiBearerAuth()
-@StaffOnly()
+@RequireStaffPermission("admin.users")
 @Controller("staff")
 export class StaffController {
   constructor(

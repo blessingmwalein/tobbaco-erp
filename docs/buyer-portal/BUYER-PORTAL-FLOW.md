@@ -2,6 +2,23 @@
 
 This guide explains the buyer workflow from importing a Flow Disk invoice through bale receiving, reconciliation, warehouse allocation, inventory, and traceability.
 
+## The sidebar, in the client's words
+
+| Sidebar | What it is |
+|---|---|
+| **Dispatch To Warehouse** | The dispatch clerk creates the shipment, scans bales onto the truck and sends it (section 6). |
+| **In Transit** | Every truck that has left and not yet arrived, with **View more info** (section 6a). |
+| **Dry Stock Management** | Receiving: when a truck arrives the receiving users scan the bales in, then arrange them on decks by grade (sections 7 to 11). |
+| **Decks & Pallets** | The warehouse floor: bays, and the decks in them with their capacity, grade and pallet label (section 11). |
+| **Receiving Reconciliation** | Per sale: what was bought, dispatched and received (sections 9 and 10). |
+| **Missing Bales** | Bales that cannot be found, with the supervisor's investigation and approval (section 10a). |
+| **Dispatch to Factory** | Blends: a recipe by grade, approved by a supervisor, picked from a location-sorted sheet and sent to the processing factory (section 12a). |
+| **Dispatch History** / **Processing Companies** | What has been sent to the factory (with its dispatch note), and the factories themselves. |
+| **Processed Tobacco Received** | Each time the factory returns cartons against a dispatch: the receipt, the carton labels and scanning each carton onto a deck (section 12b). |
+| **Processing Reconciliation** | Per dispatch: bales sent against cartons returned, the loss, and closing the dispatch (section 12b). |
+| **Processed Warehouses** | Where processed tobacco is kept: stock by grade, the decks, and every carton with its barcode (section 12b). |
+| **Processing Reports** | *Processing Reconciliation* and *Processed Stock*, exported as PDF, CSV or Excel with the letterhead. |
+
 ## 1. Buyer login
 
 Open:
@@ -109,17 +126,31 @@ An invoice detail shows:
 
 Flow Disk represents the purchased tobacco only. It does **not** mean that every purchased bale has arrived.
 
-## 6. Create and confirm a dispatch shipment
+## 6. Create a shipment, load the truck and dispatch it
 
-Open:
+The company's **dispatch clerk** (role *Dispatch Clerk*; the Warehouse Manager and Administrator can too) creates the shipment **in the system**: there is no file to import. Open:
 
 ```text
-/buyer/shipments
+/buyer/shipments            → New shipment
 ```
 
-Import a separate Dispatch File containing `Barcode` and `MassKg` columns plus the dispatch reference, purchase reference, truck, driver, transporter, and destination warehouse. The system checks that every barcode belongs to the purchase and is not already assigned to another shipment. A valid import creates an `IN_TRANSIT` shipment and marks only those bales as dispatched. One purchase may have multiple shipments and partial dispatches.
+1. **Create.** Choose the purchase (only purchases with bales still to dispatch are listed), the destination warehouse, the **truck** (registration, optional trailer), the **driver** (name, national ID, optional phone), the transporter, the loading location and **how many bales the truck carries**. The shipment starts as *Loading*: its bales are reserved but not dispatched.
+2. **Scan.** On the shipment's page, scan each bale's ticket barcode onto the truck. The system refuses, with the reason, a barcode whose check character is wrong, a bale that is not on the company's purchases or belongs to another purchase, a bale already on this truck or on another shipment (naming it), and a bale that is no longer expected. **Scanning stops when the truck is full.** A scanned bale can be taken off again while the shipment is still *Loading*.
+3. **Dispatch.** When the truck is loaded (or full) the clerk presses **Dispatch truck**. The bales become *Dispatched*, the shipment goes *In transit*, and nothing on it can change. A *Loading* shipment that was started by mistake is **cancelled** with a reason, which frees its bales.
+4. **Split the rest.** If the purchase had 100 bales and the truck carried 50, the page shows **50 remaining on this purchase** and offers *New shipment for the remaining bales* (same purchase, warehouse, location and transporter; the next truck and driver are entered fresh). Repeat until every bale has gone. The purchase is *Partially dispatched* until the last truck leaves, then *In progress*.
+5. **Export.** A dispatched shipment is exported as **CSV** (one row per bale with the truck and driver on every row) or **JSON** (the `leaflogix-shipment` layout, which the older import still reads). Every export is audited.
+
+A purchase cannot be reconciled and closed while one of its shipments is still *Loading*.
+
+The older **Import shipment JSON** screen has been removed from the web app; the import API remains for now but is deprecated.
 
 Select **Mark arrived** for an in-transit shipment and confirm the receiving warehouse, actual truck registration, and arrival notes. The shipment becomes `ARRIVED`; scanning is blocked before arrival.
+
+### 6a. See the trucks on the road
+
+Open **In Transit** (`/buyer/shipments/in-transit`). The tiles show how many trucks, bales and kilograms are on the road and how many trucks are **overdue** (the expected arrival day has ended and the truck has not arrived). The list shows the longest-travelling truck first: shipment, truck and driver, where it is going, the load, days on the road, and the expected day.
+
+Select **View more info** (or the row) to open the shipment: truck, trailer, driver and national ID, transporter, a timeline (created, dispatched, expected, arrived), the purchase, and every bale on board. **Mark as arrived** is there too. **Dispatched report** opens the Dispatched Shipments report already filtered to the trucks on the road.
 
 ## 7. Start a receiving session
 
@@ -224,44 +255,44 @@ CONFIRMED
 
 At this point, the bales have been received but are not yet assigned to a final warehouse location.
 
-## 11. Finalise warehouse allocation
+### 10a. Missing bales: report, investigate, approve
 
-For a `CONFIRMED` session, the drawer shows:
+A bale is **missing** only when someone reports it. Bales still to be dispatched are never "missing" by themselves.
 
-```text
-Finalise reconciliation and assign warehouse
-```
+1. **Report.** In the reconciliation window, **Bales not accounted for** offers *Report N not received on SHP-…* (a truck that has arrived and was scanned in short) and *Report N never dispatched* (bales no shipment will carry; allowed once nothing is still being loaded). The reason starts as *Not received* or *Not dispatched*. Staff who may flag exceptions can report.
+2. **Investigate.** A **Warehouse Supervisor** (or the Warehouse Manager or Administrator) opens the record from **Missing Bales**, sets the reason (*Lost in transit*, *Not dispatched*, *Not received*, *Other*) and writes where the bale went and why.
+3. **Resolve.** The investigator marks it **Found** or **Lost** with a note.
+4. **Approve.** A second person approves. The one who resolved it cannot approve it too, unless nobody else in the company could (it is then recorded as self-approved). A reviewer can **send it back** with a note instead.
 
-Select:
+Until a record is approved the bale still blocks confirming the receiving session and closing the purchase, and the message says which bales are unreported and which await approval. **Approving a Lost bale** writes it off through the ledger (the bale becomes an *Exception*, its shipment line *Missing*), so the session can be confirmed and the purchase closed as a **documented shortfall**. A **Found** bale is not written off: it is received like any other.
 
-1. Warehouse
-2. Bay
-3. Starting row
+## Reports with a letterhead
 
-The system assigns bales sequentially:
+Under **Receiving Reports**: **Sales Reconciliation** (per sale: bought, dispatched, received, missing by reason, written off, awaiting approval, the result and the notes), **Dispatched Shipments** (every truck that has left, with driver and timing), **Missing Bales** (bale by bale with reason, where it went and who approved), and the older Purchase vs Shipment vs Received, Shipment Register and Bale Discrepancies.
 
-- Starting from the selected row
-- Using the row capacity
-- Continuing into later rows when required
+Every report exports as **PDF**, **Excel** or **CSV**. The PDF and Excel open with the company **letterhead**: logo, name, address, contact, tax number, then the title, the filters and who generated it and when. The CSV carries the same lines above the table; add `plain=1` to the export address for the bare table a program can read. Set the address, tax number and logo under **Company Profile**.
 
-If there is not enough capacity, finalisation is blocked.
+## 11. Arrange the bales on decks (Dry Stock)
 
-After successful allocation, the session becomes:
+A **deck** is a place in the warehouse that holds **one grade at a time** and a number of bales (its **capacity**). The pallet at the bottom of a deck is a **label** (for example `P3`): bales are not tracked per pallet. Decks are set up under **Decks & Pallets** (`/buyer/warehouses/decks`) by a warehouse manager: choose the warehouse, add a **bay**, then add **decks** with a code, a capacity (empty: no limit), optionally a **grade set aside** for the deck (empty: it takes the grade of the first bale put on it) and a pallet label. The board shows every deck with a gauge of how full it is; a deck that holds bales cannot be switched off, and a deck cannot be set aside for a grade other than the one on it.
 
-```text
-ALLOCATED
-```
+Once bales are scanned into a receiving session, open it under **Receiving Reconciliation** and choose **Arrange on decks** (this works while the session is open or confirmed):
+
+1. **Scan a bale.** The system names the deck its grade belongs on, in large type with the bay and pallet label, and records the bale there. The rule: a deck that already holds the grade and has room comes first (so a grade stays together); otherwise a deck set aside for the grade; otherwise the next empty deck. Decks fill in bay order, then deck order.
+2. **Overflow.** When a grade fills its deck, the next bales of that grade go on the next deck, and the screen says so ("the grade's earlier deck is full, so it carries on here"). A deck never takes a second grade, and never goes over its capacity, even when two people scan at once.
+3. **Put it somewhere else.** If the worker put the bale on another deck, the deck can be chosen; it must accept the grade and have room.
+4. **Arrange the rest automatically** does the same for every bale still without a deck, grade by grade. It is all or nothing: if a grade has no deck left, nothing is moved and the message says which grade and how many bales.
+
+When every received bale of a **confirmed** session is on a deck, the session becomes `ALLOCATED` (the last scan, or *Arrange the rest automatically*, completes it). The older **finalise** call still works and now means the same as *arrange the rest automatically* (a warehouse, bay or starting deck only narrows which decks may be used). The reconciliation window's *Arrange the remaining bales on decks* does the same for a whole purchase.
 
 The system updates:
 
-- Bale warehouse
-- Bale bay
-- Bale row
-- Warehouse inventory
-- Bale movement ledger
-- Traceability events
+- Bale warehouse, bay and deck (row), the warehouse inventory and the deck board
+- Bale movement ledger and traceability events (each placement is a `STORE` movement)
 - Purchase receiving status to `PARTIALLY_RECEIVED` until every dispatched shipment is allocated
-- Purchase receiving status to `COMPLETE` only after all purchased bales across all shipments are allocated
+- Purchase receiving status to `COMPLETE` only after all purchased bales across all shipments are allocated or approved as lost
+
+A manual move on **Warehouse Movements** into a deck also obeys the capacity and the grade set aside for it.
 
 ## 12. View warehouse inventory
 
@@ -291,6 +322,31 @@ The table shows:
 - Status
 
 Clicking a bale opens its detail drawer.
+
+## 12a. Dispatch to Factory: blend, approve, pick, scan, send
+
+A **blend** is what the processing factory is to receive: a **recipe by grade** (how many bales of each grade). It goes through these steps, each by the person whose role allows it:
+
+1. **Prepare** (Operations Officer, Warehouse Manager or Supervisor). Under **Dispatch to Factory** choose *New blend*: a name, the **factory** (add it first under *Processing Companies*) and the recipe. The grades offered are the ones in stock with how many bales are available; asking for more than is available is flagged. Save it as a **draft**, or **send it for approval**.
+2. **Approve** (Warehouse Supervisor, Warehouse Manager or Administrator). Approving **reserves the oldest bales** of each grade (the earliest received, ties broken by barcode). It is **all or nothing**: if any grade is short, nothing is reserved and the message names every short grade ("L4OMA needs 40, 32 available"). The person who prepared the blend does not approve it too, unless nobody else could (recorded as self-approved). The supervisor can **send it back** with a note, which returns it to a draft. A reserved bale cannot be moved or sent any other way until its blend is sent or cancelled.
+3. **Swap** (supervisor). A reserved bale that cannot be found is **swapped** for the next oldest bale of the same grade (not one already collected).
+4. **Print Picking Instructions** (staff who collect). A **location-sorted PDF** with the company letterhead: every reserved bale with its deck, bay, pallet label, barcode, grade, grower / lot and mass, in the order a person walks the warehouse (bay, then deck, then barcode), with a box to tick. Printing starts the picking.
+5. **Scan to confirm collection** (staff). They take the sheet in, find each bale and scan its ticket barcode at the barcode station. A bale that is not reserved for this blend, is reserved for another blend (named), was already collected, or whose barcode is wrong is refused with the reason. A collection can be undone until the blend is sent. When the last bale is scanned the blend is **collected**.
+6. **Dispatch to factory.** The collected bales leave the warehouse in one dispatch (through the stock ledger), the reservations are released, and the blend is **sent**. A **dispatch note** (PDF with the letterhead and a place for the factory to sign) is available from the blend and from **Dispatch History**.
+
+A blend can be **cancelled** with a reason until it is sent; its reserved bales are then free for other blends.
+
+## 12b. Processed tobacco back in cartons: receive, label, store, reconcile
+
+The factory returns the blend as **cartons**, each of a processed grade. The steps, by the Operations Officer or an Administrator (the people with *receive returns*; the Warehouse Manager and Supervisor can read but not receive):
+
+1. **Set up a processed warehouse** (once, Warehouse Manager). Under **Decks & Pallets** use *Add warehouse*, choose the *processed* kind, then add its bays and decks (capacity, grade set aside, pallet label) exactly as for dry stock.
+2. **Receive processed tobacco.** From the dispatch page (*Receive processed tobacco*) or **Processed Tobacco Received**: choose the dispatch and the processed warehouse, then enter the **number of cartons and the total kg for each processed grade** the factory delivered. A grade can appear once, each carton must be at least 0.1 kg, and a closed dispatch takes nothing more. The system gives **every carton its own barcode** (`C`, an eight-digit number and a Code 39 check character); the kg of a grade are spread over its cartons in tenths so they add up exactly (100.0 kg over 3 cartons is 33.4, 33.3, 33.3).
+3. **Print the labels.** *Print carton labels* produces an A4 sheet of 21 Code 39 labels (3 × 7) for the receipt; the print is recorded. Stick one label on each carton.
+4. **Scan each carton onto a deck.** On the receipt, scan a carton's label: the system picks the deck by the **same rules as the dry stock**: a deck holds one grade, a full deck overflows to the next deck, a new grade takes an empty deck (or the deck set aside for it). The scanner refuses, with the reason, a barcode that is wrong, belongs to no carton of the company, belongs to another receipt (named), or is already on a deck. *Put the rest on decks automatically* places every carton still waiting in one go. A receipt with no carton on a deck yet can be **cancelled** with a reason.
+5. **Receipt complete.** When the last carton is on a deck the receipt is **confirmed** by itself; the first carton stored moves the dispatch to *partly returned*. The factory may return the blend in several receipts.
+6. **Reconcile the mass.** The dispatch page and **Processing Reconciliation** show **kg sent** (the bales) against **kg back** (the cartons), the **loss** in kg and per cent, the yield, and the cartons not yet on a deck. When everything that is coming has come back and every carton is on a deck, **Close dispatch** with a written explanation (including any loss): the bales sent are then accounted for by the cartons, and no more can be received against it.
+7. **See the stock.** **Processed Warehouses** shows, for a processed warehouse, the cartons in stock by grade, the decks with their fill, and every carton with its barcode, deck and receipt. The two **Processing Reports** list the same figures, with filters, and export as PDF, CSV or Excel with the letterhead.
 
 ## 13. View bale traceability
 

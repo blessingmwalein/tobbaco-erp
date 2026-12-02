@@ -12,6 +12,7 @@ import type { RequestMeta } from "../../common/decorators";
 import { buildExport, formatDocDate, harareParts, type ExportDocument, type ExportFile } from "../../common/export";
 import type { BuyerPrincipal } from "../../common/principal";
 import { PrismaService } from "../../database/prisma.service";
+import { LetterheadService } from "../../storage/letterhead.service";
 import { AuditService } from "../audit/audit.service";
 import { REPORT_RUNNERS } from "./reports.registry";
 import type { Paging, ReportData } from "./reports.types";
@@ -23,6 +24,7 @@ export class ReportsService {
   constructor(
     @Inject(PrismaService) private readonly prisma: PrismaService,
     @Inject(AuditService) private readonly audit: AuditService,
+    @Inject(LetterheadService) private readonly letterheads: LetterheadService,
   ) {}
 
   /** The catalogue entry, or 404. */
@@ -150,6 +152,7 @@ export class ReportsService {
       title: def.title,
       subtitle: def.description,
       company: principal.organisationName,
+      letterhead: await this.letterheads.forBuyer(principal),
       generatedAt,
       generatedBy: principal.name,
       filters: applied,
@@ -158,12 +161,13 @@ export class ReportsService {
       notes: [...(def.notes ?? []), ...(data.notes ?? [])],
     };
     const range = filters.from || filters.to ? `${filters.from ?? "start"}_to_${filters.to ?? "today"}` : harareParts(generatedAt).day;
-    const file = await buildExport(doc, q.format, `${def.id}_${range}`);
+    // CSV for people carries the letterhead lines above the table; `plain` gives the bare table for programs to read
+    const file = await buildExport(doc, q.format, `${def.id}_${range}`, { csvPreamble: !q.plain });
 
     await this.audit.record(
       undefined,
       principal,
-      { action: "report.exported", entityType: "Report", entityRef: def.id, next: { format: q.format, rows: data.rows.length, filters: applied, filename: file.filename }, organisationId: principal.organisationId },
+      { action: "report.exported", entityType: "Report", entityRef: def.id, next: { format: q.format, plain: q.format === "csv" ? q.plain : undefined, rows: data.rows.length, filters: applied, filename: file.filename }, organisationId: principal.organisationId },
       meta,
     );
     return file;

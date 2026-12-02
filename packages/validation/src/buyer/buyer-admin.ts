@@ -21,6 +21,7 @@ export const orgCodeSchema = z
 export const companyProfileSchema = z.object({
   name: z.string().trim().min(2, "Company name is required").max(120),
   registrationNo: optionalText(60),
+  taxNo: optionalText(60),
   address: optionalText(300),
   contactPerson: optionalText(100),
   phone: optionalText(40),
@@ -31,6 +32,27 @@ export const companyProfileSchema = z.object({
     .optional(),
 });
 export type CompanyProfileInput = z.infer<typeof companyProfileSchema>;
+
+// ── the company logo printed on the letterhead ──────────────────
+/** Largest logo accepted (decoded). A letterhead logo is small; a large file only slows every export down. */
+export const MAX_LOGO_BYTES = 1_000_000;
+
+export const logoUploadSchema = z.object({
+  filename: z.string().trim().min(1, "Choose an image").max(120),
+  /** The image file, base64 encoded (no `data:` prefix). */
+  dataBase64: z.string().min(1, "Choose an image").max(Math.ceil((MAX_LOGO_BYTES * 4) / 3) + 8, "The logo must be smaller than 1 MB"),
+});
+export type LogoUploadInput = z.infer<typeof logoUploadSchema>;
+
+export type LogoImageType = "png" | "jpg";
+
+/** What the bytes really are, by their signature: a file's name or declared type is never trusted. PNG and JPEG only. */
+export function detectLogoType(bytes: Uint8Array): LogoImageType | null {
+  const png = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+  if (bytes.length > png.length && png.every((b, i) => bytes[i] === b)) return "png";
+  if (bytes.length > 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "jpg";
+  return null;
+}
 
 export const buyerRoleSchema = z.enum(BUYER_ROLE_IDS);
 export const buyerRolesSchema = z

@@ -4,6 +4,7 @@ import { PrismaService } from "../database/prisma.service";
 import { DatabaseStorage } from "./database.storage";
 import { DOCUMENT_STORAGE, type DocumentStorage } from "./document-storage";
 import { DocumentsService } from "./documents.service";
+import { LetterheadService } from "./letterhead.service";
 import { LocalFsStorage } from "./local-fs.storage";
 
 @Global()
@@ -19,7 +20,8 @@ import { LocalFsStorage } from "./local-fs.storage";
       },
     },
     DocumentsService,
+    LetterheadService,
   ],
-  exports: [DOCUMENT_STORAGE, DocumentsService],
+  exports: [DOCUMENT_STORAGE, DocumentsService, LetterheadService],
 })
 export class StorageModule {}

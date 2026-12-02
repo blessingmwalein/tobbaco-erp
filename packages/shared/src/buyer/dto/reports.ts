@@ -1,6 +1,6 @@
 /** Wire types for the Buyer Portal reports (shared by the API, the exports and the web workbench). */
 
-export type ReportArea = "purchases" | "receiving" | "inventory";
+export type ReportArea = "purchases" | "receiving" | "inventory" | "processing";
 
 /** How a column's raw value is shown (web cell, PDF text) and typed (Excel cell). */
 export type ReportColumnFormat = "text" | "mono" | "int" | "mass" | "money" | "percent" | "date" | "datetime" | "status";

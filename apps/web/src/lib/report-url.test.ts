@@ -73,7 +73,7 @@ describe("report catalogue", () => {
     expect(reportsFor(finance).map((r) => r.id)).toContain("invoice-charges");
     expect(reportsFor(finance, "inventory")).toEqual([]); // finance cannot see warehouse data
     expect(reportsFor(new Set(["buyer.purchases.view"]))).toEqual([]); // no reports permission at all
-    expect(reportsFor(viewer, "receiving").map((r) => r.id)).toEqual(["purchase-shipment-received", "shipment-register", "receiving-sessions", "bale-discrepancies"]);
+    expect(reportsFor(viewer, "receiving").map((r) => r.id)).toEqual(["sales-reconciliation", "purchase-shipment-received", "shipment-register", "dispatched-shipments", "receiving-sessions", "bale-discrepancies", "missing-bales"]);
   });
 });
 

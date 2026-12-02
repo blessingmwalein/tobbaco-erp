@@ -1,3 +1,4 @@
+import { buildTicketBarcode } from "@tobacco/shared";
 import { parseShipmentJson } from "./shipments.parser";
 
 describe("parseShipmentJson", () => {
@@ -13,6 +14,18 @@ describe("parseShipmentJson", () => {
     expect(result.issues).toEqual([]);
     expect(result.rows).toEqual([{ rowNumber: 1, barcode: "760657431$", massKg: "122.00" }]);
     expect(result.metadata.source_shipment_id).toBe(45);
+  });
+
+  it("restores a blank check character that trimming removed, so the bale's stored barcode is matched", () => {
+    let n = 1;
+    while (!buildTicketBarcode(n).endsWith(" ")) n++;
+    const withBlank = buildTicketBarcode(n);
+    const doc = (barcode: string) => JSON.stringify({ format: "leaflogix-shipment", shipment: {}, bales: [{ barcode, mass: "80" }] });
+    for (const sent of [withBlank, withBlank.trimEnd()]) {
+      const result = parseShipmentJson(doc(sent));
+      expect(result.issues).toEqual([]);
+      expect(result.rows[0]!.barcode).toBe(withBlank);
+    }
   });
 
   it("rejects a document with the wrong format", () => {

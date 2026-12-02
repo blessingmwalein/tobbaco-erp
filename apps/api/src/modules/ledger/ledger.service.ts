@@ -2,6 +2,7 @@ import { Inject, Injectable } from "@nestjs/common";
 import { Prisma, type Bale, type BaleEventType, type BaleStatus, type MovementRefType, type MovementType, type WarehouseKind } from "@prisma/client";
 import { AppError } from "../../common/app-error";
 import type { BuyerPrincipal } from "../../common/principal";
+import { deckAccepts } from "@tobacco/validation";
 import { PrismaService, type TenantTx } from "../../database/prisma.service";
 
 /**
@@ -102,11 +103,47 @@ export class LedgerService {
     return [w?.name, b?.code, r?.code].filter(Boolean).join(" › ") || null;
   }
 
+  /** The blend holding this bale (an active reservation), if any. A reserved bale stays where it is until its blend is sent or cancelled. */
+  async reservationOf(tx: TenantTx, baleId: string): Promise<{ blendId: string; reference: string } | null> {
+    const held = await tx.blendReservation.findFirst({ where: { baleId, releasedAt: null }, include: { blend: { select: { id: true, reference: true } } } });
+    return held ? { blendId: held.blendId, reference: held.blend.reference } : null;
+  }
+
+  /**
+   * The deck rules at the moment a bale is put on a row: the deck's capacity and the grade it is set aside for. The row is locked
+   * (`FOR UPDATE`) first, so two people filling the last place of a deck cannot both succeed. `checkContents` adds the rule that a deck
+   * holds one grade at a time; the arranger turns it on, a manager's manual move does not (older stock may be mixed).
+   */
+  async assertDeckAccepts(tx: TenantTx, rowId: string, bale: Pick<Bale, "id" | "barcode" | "buyerGrade">, opts: { checkContents?: boolean } = {}): Promise<void> {
+    await tx.$queryRaw`SELECT id FROM warehouse_rows WHERE id = ${rowId}::uuid FOR UPDATE`;
+    const row = await tx.warehouseRow.findUnique({ where: { id: rowId }, include: { bay: { select: { code: true } } } });
+    if (!row) return;
+    const [balesHere, cartonsHere] = await Promise.all([
+      tx.bale.groupBy({ by: ["buyerGrade"], where: { currentRowId: rowId, NOT: { id: bale.id } }, _count: { _all: true } }),
+      tx.carton.groupBy({ by: ["grade"], where: { currentRowId: rowId }, _count: { _all: true } }),
+    ]);
+    const grouped = [...balesHere.map((g) => ({ buyerGrade: g.buyerGrade, _count: g._count })), ...cartonsHere.map((g) => ({ buyerGrade: g.grade, _count: g._count }))];
+    const verdict = deckAccepts(
+      {
+        id: row.id,
+        code: row.code,
+        bayCode: row.bay.code,
+        palletLabel: row.palletLabel,
+        grade: row.grade,
+        capacity: row.capacityBales,
+        count: grouped.reduce((n, g) => n + g._count._all, 0),
+        contents: opts.checkContents ? grouped.map((g) => g.buyerGrade) : [],
+      },
+      bale.buyerGrade ?? "",
+    );
+    if (!verdict.ok) throw AppError.conflict(verdict.code, `${verdict.message} (bale ${bale.barcode})`);
+  }
+
   // ── timeline & ledger primitives ───────────────────────────────────────────
   appendEvent(
     ctx: LedgerCtx,
     baleId: string,
-    e: { type: BaleEventType; fromLabel?: string | null; toLabel?: string | null; ref?: RefInput | null; refType?: string; notes?: string | null; payload?: Prisma.InputJsonValue },
+    e: { type: BaleEventType; fromLabel?: string | null; toLabel?: string | null; ref?: RefInput | null; refType?: string; refId?: string; refLabel?: string; notes?: string | null; payload?: Prisma.InputJsonValue },
   ) {
     return ctx.tx.baleEvent.create({
       data: {
@@ -119,8 +156,8 @@ export class LedgerService {
         fromLabel: e.fromLabel ?? null,
         toLabel: e.toLabel ?? null,
         refType: e.ref?.type ?? e.refType ?? null,
-        refId: e.ref?.id ?? null,
-        refLabel: e.ref?.label ?? null,
+        refId: e.ref?.id ?? e.refId ?? null,
+        refLabel: e.ref?.label ?? e.refLabel ?? null,
         notes: e.notes ?? null,
         payload: e.payload,
       },
@@ -161,6 +198,10 @@ export class LedgerService {
    */
   async receive(ctx: LedgerCtx, bale: Pick<Bale, "id" | "barcode">, input: { session: RefInput; location?: ResolvedLocation | null; massKg?: Prisma.Decimal | string | null }): Promise<void> {
     if (input.location && input.location.kind !== "STANDARD") throw AppError.unprocessable("WRONG_WAREHOUSE_KIND", "Purchased bales are received into a standard buyer warehouse");
+    if (input.location?.rowId) {
+      const target = await ctx.tx.bale.findUnique({ where: { id: bale.id }, select: { id: true, barcode: true, buyerGrade: true } });
+      if (target) await this.assertDeckAccepts(ctx.tx, input.location.rowId, target);
+    }
     const updated = await ctx.tx.bale.updateMany({
       where: { id: bale.id, status: { in: ["EXPECTED", "DISPATCHED"] } },
       data: {
@@ -180,11 +221,59 @@ export class LedgerService {
   }
 
   /**
+   * EXPECTED → DISPATCHED: the bale has left the floor on a shipment's truck, bound for a buyer warehouse. Appends a `DISPATCHED`
+   * event (no movement: it never had a location) so the stored status equals the one derived from the events — shipments used to flip
+   * the status with no event, which `reconcileProjection` reported as a mismatch.
+   * Conditional update: a bale that is no longer EXPECTED (already dispatched, received, ...) cannot be dispatched again.
+   */
+  async markInTransit(ctx: LedgerCtx, bale: Pick<Bale, "id" | "barcode">, input: { shipment: RefInput; truckRegistration: string; destinationLabel: string }): Promise<void> {
+    const updated = await ctx.tx.bale.updateMany({ where: { id: bale.id, status: "EXPECTED" }, data: { status: "DISPATCHED" } });
+    if (updated.count !== 1) throw AppError.conflict("BALE_ALREADY_DISPATCHED", `Bale ${bale.barcode} has already been dispatched, received or stored`);
+    await this.appendEvent(ctx, bale.id, { type: "DISPATCHED", toLabel: input.destinationLabel, ref: input.shipment, notes: `Dispatched on truck ${input.truckRegistration}` });
+  }
+
+  /**
+   * EXPECTED | DISPATCHED → EXCEPTION: a supervisor approved the bale as LOST (never dispatched, lost on the road, or never received).
+   * It is no longer expected anywhere and is never counted as stock. Recorded as a `CORRECTION` event carrying `toStatus`, which is what
+   * `deriveStatus` reads, so the stored status equals the one derived from the events. A bale that is in stock cannot be written off.
+   */
+  async writeOff(ctx: LedgerCtx, bale: Pick<Bale, "id" | "barcode">, input: { shortfallId: string; reference: string; reason: string }): Promise<void> {
+    const updated = await ctx.tx.bale.updateMany({ where: { id: bale.id, status: { in: ["EXPECTED", "DISPATCHED"] } }, data: { status: "EXCEPTION" } });
+    if (updated.count !== 1) throw AppError.conflict("BALE_NOT_WRITABLE_OFF", `Bale ${bale.barcode} was received or changed meanwhile, so it cannot be written off as missing`);
+    await this.appendEvent(ctx, bale.id, {
+      type: "CORRECTION",
+      refType: "SHORTFALL",
+      refId: input.shortfallId,
+      refLabel: input.reference,
+      notes: input.reason,
+      payload: { toStatus: "EXCEPTION", kind: "WRITTEN_OFF_MISSING", shortfallId: input.shortfallId },
+    });
+  }
+
+  /**
+   * EXPECTED → IN_STOCK: a carton of processed tobacco is scanned onto a deck in a processed warehouse. Conditional update, so a carton
+   * cannot be stored twice; a movement row records where it went (the carton ledger is append-only, like the bale ledger). `massKg` records
+   * the weight found when it was scanned. The deck arranger has already locked and checked the deck.
+   */
+  async storeCarton(ctx: LedgerCtx, carton: { id: string; barcode: string }, to: ResolvedLocation, input: { reason: string; ref?: RefInput | null; massKg?: string | null }): Promise<void> {
+    if (to.kind !== "PROCESSING") throw AppError.unprocessable("WRONG_WAREHOUSE_KIND", "Processed tobacco is stored in a processed warehouse");
+    const at = ctx.now();
+    const updated = await ctx.tx.carton.updateMany({
+      where: { id: carton.id, status: "EXPECTED" },
+      data: { status: "IN_STOCK", currentWarehouseId: to.warehouseId, currentBayId: to.bayId, currentRowId: to.rowId, storedAt: at, storedById: ctx.principal.id, ...(input.massKg ? { massKg: input.massKg } : {}) },
+    });
+    if (updated.count !== 1) throw AppError.conflict("CARTON_NOT_EXPECTED", `Carton ${carton.barcode} is no longer waiting to be stored`);
+    await ctx.tx.cartonMovement.create({
+      data: { buyerOrganisationId: ctx.principal.organisationId, cartonId: carton.id, type: "STORE", toWarehouseId: to.warehouseId, toBayId: to.bayId, toRowId: to.rowId, reason: input.reason, performedById: ctx.principal.id, performedAt: at, refType: input.ref?.type ?? "MANUAL", refId: input.ref?.id ?? null },
+    });
+  }
+
+  /**
    * Place or move a bale that is in stock. STORE (no location yet), MOVE (same warehouse), TRANSFER (other warehouse).
    * IN_STOCK bales stay in standard warehouses; RETURNED (processed) bales stay in processing warehouses.
    * Conditional on the bale still being where we read it — concurrent moves cannot overwrite each other.
    */
-  async place(ctx: LedgerCtx, baleId: string, to: ResolvedLocation, input: { reason: string; ref?: RefInput | null; note?: string | null }): Promise<{ type: MovementType; from: string | null; to: string }> {
+  async place(ctx: LedgerCtx, baleId: string, to: ResolvedLocation, input: { reason: string; ref?: RefInput | null; note?: string | null; /** The deck arranger already checked and locked the deck. */ deckVerified?: boolean }): Promise<{ type: MovementType; from: string | null; to: string }> {
     const bale = await ctx.tx.bale.findUnique({ where: { id: baleId } });
     if (!bale) throw AppError.notFound("Bale");
     const requiredKind = STOCK_KIND[bale.status];
@@ -194,10 +283,13 @@ export class LedgerService {
     if (to.kind !== requiredKind) {
       throw AppError.unprocessable("WRONG_WAREHOUSE_KIND", requiredKind === "PROCESSING" ? "Processed bales stay in processing warehouses" : "Purchased stock stays in standard buyer warehouses");
     }
+    const held = await this.reservationOf(ctx.tx, bale.id);
+    if (held) throw AppError.conflict("BALE_RESERVED", `Bale ${bale.barcode} is reserved for blend ${held.reference} and cannot be moved until that blend is sent or cancelled`);
     const hadLocation = Boolean(bale.currentWarehouseId);
     if (hadLocation && bale.currentWarehouseId === to.warehouseId && bale.currentBayId === to.bayId && bale.currentRowId === to.rowId) {
       throw AppError.unprocessable("SAME_LOCATION", "The bale is already in that location");
     }
+    if (to.rowId && !input.deckVerified) await this.assertDeckAccepts(ctx.tx, to.rowId, bale);
     const type: MovementType = !hadLocation ? "STORE" : bale.currentWarehouseId === to.warehouseId ? "MOVE" : "TRANSFER";
     const fromLabel = await this.labelFor(ctx.tx, { warehouseId: bale.currentWarehouseId, bayId: bale.currentBayId, rowId: bale.currentRowId });
     const updated = await ctx.tx.bale.updateMany({
@@ -214,7 +306,9 @@ export class LedgerService {
    * IN_STOCK (standard warehouse) → DISPATCHED. Returns the exact source location (recorded on the dispatch line).
    * Conditional update: two concurrent dispatches of one bale → exactly one succeeds.
    */
-  async dispatchOut(ctx: LedgerCtx, bale: Pick<Bale, "id" | "barcode">, input: { dispatch: RefInput; companyName: string }) {
+  async dispatchOut(ctx: LedgerCtx, bale: Pick<Bale, "id" | "barcode">, input: { dispatch: RefInput; companyName: string; /** The blend sending the bale: the only one allowed to dispatch a bale it holds. */ blendId?: string }) {
+    const held = await this.reservationOf(ctx.tx, bale.id);
+    if (held && held.blendId !== input.blendId) throw AppError.conflict("BALE_RESERVED", `Bale ${bale.barcode} is reserved for blend ${held.reference}: send it with that blend`);
     const current = await ctx.tx.bale.findUnique({ where: { id: bale.id } });
     if (!current || current.status !== "IN_STOCK" || !current.currentWarehouseId) {
       throw AppError.conflict("BALE_NOT_AVAILABLE", `Bale ${bale.barcode} is not available stock in a buyer warehouse`);

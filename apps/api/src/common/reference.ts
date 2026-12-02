@@ -24,3 +24,20 @@ export async function nextSequence(db: RawClient, organisationId: string, key: s
 export function formatReference(prefix: string, organisationCode: string, year: number, n: number): string {
   return `${prefix}-${organisationCode}-${year}-${String(n).padStart(4, "0")}`;
 }
+
+/**
+ * Reserve `count` consecutive numbers in one statement and return the FIRST of them (key "CARTON" → 1..40, then 41..). Concurrent callers get
+ * separate, non-overlapping blocks; numbers are unique, not gapless.
+ */
+export async function nextSequenceBlock(db: RawClient, organisationId: string, key: string, count: number): Promise<number> {
+  if (!Number.isInteger(count) || count < 1) throw new RangeError("Reserve at least one number");
+  const rows = await db.$queryRaw<Array<{ value: number }>>`
+    INSERT INTO reference_sequences (id, "buyerOrganisationId", key, value)
+    VALUES (gen_random_uuid(), ${organisationId}::uuid, ${key}, ${count})
+    ON CONFLICT ("buyerOrganisationId", key)
+    DO UPDATE SET value = reference_sequences.value + ${count}
+    RETURNING value`;
+  const last = rows[0]?.value;
+  if (typeof last !== "number") throw new Error(`Could not allocate reference numbers for ${key}`);
+  return last - count + 1;
+}

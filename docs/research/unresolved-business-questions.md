@@ -4,7 +4,7 @@ Every item below is built **configurable and visibly marked "unverified"** in Ph
 
 | ID | Question | Impact | Phase 1 handling | Who can answer |
 |---|---|---|---|---|
-| UQ-01 | Ticket barcode **check-character algorithm** (10 chars = 9 digits + check). "Digit sum mod 10" fits all 5 documented samples (100000101→3 … 100000105→7) but is unverified. Also min length/format of scale barcodes (`2609170001`). | M | Pluggable `BarcodeCheck` interface; mock uses digit-sum-mod-10, flagged unverified; documented sample barcodes always accepted | e-Port / Ethical ticket-stock supplier |
+| UQ-01 | **RESOLVED 2026-11-17** — the real buyer invoice proved the ticket barcode is Code 39 with a modulo-43 check character (10 chars = 9 digits + check; the check can be a space — never trim). The "digit sum mod 10" guess is retired. Still open: min length/format of scale barcodes (`2609170001`). | L | `packages/shared/src/barcode.ts` (Code 39 mod-43); documented sample barcodes verified | — |
 | UQ-02 | Are **"Posted"** (sale status bar) and **"Laying"** (delivery status bar) real states? Is sale "Posted" tied to the price batch being posted? | M | Sale shown as Draft → Balanced → Processed; "Posted"/"Laying" listed as unconfirmed, not modelled as states | e-Port |
 | UQ-03 | **Who releases a sale, and where?** Dispatch requires Released; the checkbox exists on sale and ticket; test sales were not released. | M | Release action given to Data Processing Supervisor in mock; flagged | Ethical operations |
 | UQ-04 | **Local currency naming** (ZWL in M08; "ZWG Payment Ref" on sale; "RTGS Value" in lists). How is net payout split across USD/local ("ZW Paid/Bank/Account")? `RTGS Value ≈ US Value × exchange rate` matches 2 of 3 historical rows (third likely misread: 5,302.21 vs 5,168.79 expected for 193.70 × 26.6845). | H | Currency codes configurable (default USD + ZWL); conversion shown as "unverified"; no automatic split rule | Ethical finance |
@@ -36,5 +36,40 @@ Every item below is built **configurable and visibly marked "unverified"** in Ph
 | UQ-26 | **GDN numbering order**: on the test day V100060 was added first but received GDN0000005, while V100061 (added second) received GDN0000004. What rule numbers grower delivery notes when a transporter note is completed (reverse order, grower number descending, …)? | L | Mock reproduces the documented numbers by creating GDNs in reverse order of addition; flagged, not surfaced as a rule | e-Port |
 | UQ-27 | **Booked id format**: 17 Sep bookings are `EL2609170001/2` (digits = sell date) but the 11 Sep bookings are `EL2609100001…8` (digits = 10 Sep, sell date 11 Sep). Is the date part the sell date, book date or file date? Is the id TIMB-assigned? | L | Ids kept exactly as printed; bookings matched on the booking reference only | TIMB |
 | UQ-28 | **Sale numbers**: V100058 has two Processed sales on 11 Sep, both "Sale 1". How is the sale number assigned per grower/day (per delivery note, per sale, per floor sale)? Meaning of "Floor Sale 1" on the ticket printing form and "Split this Sale". | M | `saleNo` fixed at 1 per delivery; split behaviour flagged | e-Port |
+| UQ-29 | **Buyer shipments — truck capacity.** We built the capacity as a number of bales the clerk types on the shipment form (scanning stops when it is reached). Is capacity really a bale count, or a weight (kg), or both? Is there a standard truck size to default to? | Buyer Portal, shipments |
+| UQ-30 | **Buyer shipments — floor side.** The buyer's dispatch clerk now scans bales onto the buyer's truck. Does the auction floor (internal ERP, Floor Dispatch) still scan the same bales out in parallel, and should the two ever be reconciled? Today they are separate and nothing links them. | Buyer Portal vs ERP Floor Dispatch |
+| UQ-31 | **Buyer shipments — export format.** The exported CSV and JSON are our own layouts (JSON uses the `leaflogix-shipment` shape the old import read). What does the receiving warehouse's system actually expect? | Buyer Portal, shipments |
+| UQ-32 | **Reversing a shipment.** A dispatched shipment cannot be cancelled or edited. If a truck turns back or loses bales, what is the documented correction (a new reconciliation exception, a return, a reversal of the dispatch)? | Buyer Portal, shipments |
+| UQ-33 | **Missing bales — who approves.** We made the approver a different person from the one who resolved the investigation, except when nobody else could approve. Is a second sign-off always required, and should a high-value loss need the Warehouse Manager rather than any supervisor? | Buyer Portal, missing bales |
+| UQ-34 | **Missing bales — insurance and write-off value.** An approved loss is written off the stock. Does the company claim it from the transporter or an insurer, and should the report show the value (USD) of what was lost? | Buyer Portal, reports |
+| UQ-35 | **Letterhead.** We print the logo, name, address, phone, email, tax number and registration number. Is anything else required on a letterhead (bank details, VAT registration, a footer line)? | Buyer Portal, reports |
+| UQ-36 | **Overdue trucks.** A truck is overdue once its expected arrival day has ended. Is there a standard transit time we should default the expected day to (for example from the loading point to each warehouse)? | Buyer Portal, in transit |
+| UQ-37 | **Decks — what a deck is.** We built a deck as a counted holder of one grade (capacity in bales) whose pallet is only a label. Is a deck's capacity always a count of bales, or sometimes a weight or a pallet count, and can one pallet carry more than one grade? | Buyer Portal, Dry Stock |
+| UQ-38 | **Decks — grade names.** Decks match bales on the buyer grade exactly (ignoring case and spaces). Does the warehouse group by buyer grade, by TIMB grade, or by a coarser group (for example all L-grades together)? | Buyer Portal, Dry Stock |
+| UQ-39 | **Decks — older stock.** Bales already placed in rows before decks existed are left where they are; a deck that holds two grades takes no more bales. Should those be re-arranged, and who decides? | Buyer Portal, Dry Stock |
+| UQ-40 | **Blends — quantity.** A recipe asks for a number of bales per grade. Does the factory order by bales, by kilograms, or by percentage of the blend, and may a blend mix a grade with a substitute grade? | Buyer Portal, Dispatch to Factory |
+| UQ-41 | **Blends — which bale is oldest.** We reserve by the date a bale was received into the warehouse. Is "oldest" instead the crop or sale date, or the grower's lot, and should the supervisor be able to prefer a particular grower or lot? | Buyer Portal, Dispatch to Factory |
+| UQ-42 | **Blends — position on a deck.** The picking instructions give the deck, bay and pallet label. Does the warehouse also want a position within the deck (a row or tier), and how is a deck laid out for picking? | Buyer Portal, Dispatch to Factory |
+| UQ-43 | **Dispatch note.** We print the bales, their grades, weights and where they were taken from. Does the factory expect a truck, driver and seal number on the note, and should a copy be signed back and kept? | Buyer Portal, Dispatch to Factory |
+| UQ-44 | **Carton labels.** We print 21 labels to an A4 sheet (63.5 × 38.1 mm) with a Code 39 barcode. What label stock and printer does the warehouse use, what size do they want, and what else should be on the label (grade, kg, date, factory)? | Buyer Portal, Processed cartons |
+| UQ-45 | **Carton weight.** The factory tells us the count and total kg of each grade; we spread the kg over the cartons in tenths. Are cartons weighed one by one on receipt, and should the real weight replace the spread figure when it is scanned? | Buyer Portal, Processed cartons |
+| UQ-46 | **Processed grades.** Processed grades are typed in as the factory names them (matched without regard to case). Is there a fixed list of processed grades, and do they map back to the bale grades that went in? | Buyer Portal, Processed cartons |
+| UQ-47 | **Who receives.** Cartons are received by the Operations Officer or an Administrator; the Warehouse Manager can only read. Should the warehouse team (who handle the cartons) be able to scan them onto decks without being able to record what the factory sent? | Buyer Portal, Processed cartons |
+| UQ-48 | **Loss.** We show the loss as the kg sent less the kg returned, and a percentage; closing a dispatch needs only a written explanation. Is there an agreed yield or loss allowance per factory, and should a loss above it need a supervisor's approval before the dispatch can be closed? | Buyer Portal, Processed cartons |
 
 Sources: Manuals 01–09; overview; brief Parts 1, 5, 10.
+
+## Unverified settings register (build-with-configurable-defaults — owner decision 2026-11-25)
+
+Each rule below is built as a **setting** (Administration → Settings, `packages/shared/src/settings-registry.ts`) whose default is the documented behaviour and which the UI and `GET /erp/settings` flag as **Unverified** with its open question. Changing one is audited. When the business answers the question, record the answer here, remove the flag from the registry, and keep the setting only if it should stay configurable.
+
+| Setting | Default | Open question |
+|---|---|---|
+| `localCurrencyCode` | `ZWL` | UQ-04 |
+| `rejectedSaleCodes` | `RO, RH, CO` (documented; the full list is not) | UQ-08 |
+| `unbookedPolicy` | `WARN` | UQ-09 |
+| `requireDifferentBatchUser` | off | UQ-21 |
+| `approvalRequiredFor` | `sale.reverse` | UQ-06 |
+
+Rules still to be built as settings when their modules arrive: deduction rates and rounding (UQ-05), deductions larger than the sale value (UQ-22), pay-batch numbering (UQ-06), payment confirmation handling (UQ-23).
+

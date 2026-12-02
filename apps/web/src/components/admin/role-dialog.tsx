@@ -19,8 +19,7 @@ import {
   Textarea,
 } from "@tobacco/ui";
 import type { Permission, RoleDef } from "@tobacco/shared";
-import { useAction } from "@/mock/hooks";
-import { saveRole } from "@/mock/domain/admin";
+import { useSaveRole } from "@/erp/hooks/admin";
 import { PermissionPicker } from "./permission-picker";
 import { roleFormSchema, type RoleForm } from "./schemas";
 
@@ -55,7 +54,7 @@ function RoleDialogBody({ role, cloneFrom, onClose }: { role?: RoleDef; cloneFro
   const [perms, setPerms] = useState<Permission[]>(src ? [...src.permissions] : []);
   const [error, setError] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<RoleForm | null>(null);
-  const { run, isPending } = useAction(saveRole, { silent: true, success: (r) => `Role “${r.name}” saved` });
+  const { run, isPending } = useSaveRole({ silent: true, success: (r) => `Role “${r.name}” saved` });
   const form = useForm<RoleForm>({
     resolver: zodResolver(roleFormSchema),
     defaultValues: { name: cloneFrom && !role ? `${cloneFrom.name} (copy)` : (role?.name ?? ""), description: src?.description ?? "" },

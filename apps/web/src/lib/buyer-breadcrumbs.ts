@@ -8,17 +8,22 @@ const LABELS: Record<string, string> = {
   invoices: "Buyer Invoices",
   purchases: "Purchase Register",
   manifests: "Bale Manifests",
-  receiving: "Bale Receiving",
-  shipments: "Invoice Shipments",
+  receiving: "Dry Stock Management",
+  shipments: "Dispatch To Warehouse",
+  "in-transit": "In Transit",
+  missing: "Missing Bales",
   reconciliation: "Receiving Reconciliation",
   inventory: "Warehouse Inventory",
   movements: "Warehouse Movements",
-  processing: "Processing",
+  processing: "Factory",
   companies: "Processing Companies",
-  dispatches: "Dispatches",
+  dispatches: "Dispatch History",
+  blends: "Dispatch to Factory",
+  receipts: "Processed Tobacco Received",
   returns: "Processing Returns",
   warehouses: "Buyer Warehouses",
   locations: "Bays & Rows",
+  decks: "Decks & Pallets",
   traceability: "Bale Traceability",
   reports: "Reports",
   admin: "Administration",
@@ -28,9 +33,15 @@ const LABELS: Record<string, string> = {
   account: "Account Settings",
 };
 
+/** A few full paths read differently from their last segment ("warehouses" is the plain warehouse list elsewhere). */
+const PATH_LABELS: Record<string, string> = {
+  "/buyer/processing/warehouses": "Processed Warehouses",
+  "/buyer/processing/reconciliation": "Processing Reconciliation",
+};
+
 const REDIRECT: Record<string, string> = {
   "/buyer": "/buyer/dashboard",
-  "/buyer/processing": "/buyer/processing/dispatches",
+  "/buyer/processing": "/buyer/processing/blends",
   "/buyer/reports": "/buyer/reports/purchases",
   "/buyer/admin": "/buyer/admin/users",
 };
@@ -46,7 +57,7 @@ export function buyerBreadcrumbsFor(pathname: string): Crumb[] {
     acc += `/${seg}`;
     if (seg === "buyer" || seg === "dashboard") return;
     const last = i === segments.length - 1;
-    const label = UUID.test(seg) ? "Details" : (LABELS[seg] ?? BUYER_NAV_ITEMS.find((n) => n.href === acc)?.label ?? decodeURIComponent(seg));
+    const label = UUID.test(seg) ? "Details" : (PATH_LABELS[acc] ?? LABELS[seg] ??BUYER_NAV_ITEMS.find((n) => n.href === acc)?.label ?? decodeURIComponent(seg));
     crumbs.push({ label, href: last ? undefined : (REDIRECT[acc] ?? acc) });
   });
   return crumbs;

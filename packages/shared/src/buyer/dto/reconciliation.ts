@@ -1,4 +1,5 @@
 import type { IsoDateString } from "./common";
+import type { ShortfallOutcome, ShortfallReason, ShortfallStatus } from "./shortfall";
 
 /** Where a purchased bale currently sits in the purchase → shipment → receiving → storage lifecycle. */
 export type BaleLifecycle =
@@ -6,7 +7,9 @@ export type BaleLifecycle =
   | "IN_TRANSIT"
   | "ARRIVED_NOT_RECEIVED"
   | "RECEIVED"
-  | "ALLOCATED";
+  | "ALLOCATED"
+  /** Reported missing and approved as lost by a supervisor: no longer expected anywhere. */
+  | "WRITTEN_OFF";
 
 export interface ReconciliationShipmentProgressDto {
   id: string;
@@ -41,6 +44,8 @@ export interface ReconciliationBaleDto {
   allocated: boolean;
   /** Human-readable discrepancy note (missing, unexpected, duplicate scan, unresolved exception …). */
   discrepancy: string | null;
+  /** The bale's missing-bale record (investigation / approval), when it has one that still matters. */
+  shortfall: { id: string; status: ShortfallStatus; outcome: ShortfallOutcome | null; reason: ShortfallReason } | null;
 }
 
 export interface ReconciliationSummaryDto {
@@ -53,8 +58,12 @@ export interface ReconciliationSummaryDto {
   outstandingBales: number;
   /** Purchased but not yet dispatched on any shipment. */
   notYetDispatchedBales: number;
-  /** Dispatched but never arrived/received. */
+  /** Reported missing (under investigation, or approved as lost). Never counts bales that simply have not been dispatched yet. */
   missingBales: number;
+  /** Of the missing: still to be investigated or approved (these block closing). */
+  missingPendingBales: number;
+  /** Of the missing: approved as lost (written off; the purchase may close with a documented shortfall). */
+  missingApprovedBales: number;
   unexpectedBales: number;
   duplicateScans: number;
   openExceptions: number;
@@ -118,7 +127,7 @@ export interface ReconciliationReportDto {
   shipments: ReconciliationShipmentProgressDto[];
   bales: ReconciliationBaleDto[];
   discrepancies: {
-    missing: Array<{ barcode: string; growerNo: string; lotNo: string; massKg: string }>;
+    missing: Array<{ barcode: string; growerNo: string; lotNo: string; massKg: string; reason: string | null; status: string | null; note: string | null; resolution: string | null }>;
     unexpected: Array<{ barcode: string; note: string }>;
     duplicateScans: Array<{ barcode: string; note: string }>;
     openExceptions: Array<{ id: string; barcode: string; kind: string; explanation: string }>;

@@ -4,11 +4,18 @@ import { useRouter } from "next/navigation";
 import { ArrowRight, FlaskConical } from "lucide-react";
 import { Callout, DemoBadge, cn } from "@tobacco/ui";
 import { BrandMark } from "@/components/shell/brand";
+import { StaffLogin } from "@/components/auth/staff-login";
+import { anyErpApi } from "@/erp/config";
 import { landingFor } from "@/lib/landing";
 import { useSession } from "@/lib/session";
 import { useDb } from "@/mock/hooks";
 
+/** Real sign-in when any ERP module runs on the API; the demo user picker otherwise. */
 export default function LoginPage() {
+  return anyErpApi ? <StaffLogin /> : <DemoLogin />;
+}
+
+function DemoLogin() {
   const router = useRouter();
   const signIn = useSession((s) => s.signIn);
   const users = useDb((db) =>
