@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ALL_BUYER_PERMISSIONS, BUYER_ROLES, BUYER_ROLE_IDS, buyerPermissionsFor } from "./index";
+import { ALL_BUYER_PERMISSIONS, BUYER_ROLES, BUYER_ROLE_IDS, buyerPermissionsFor, buyerRoleIdsWith } from "./index";
 
 const can = (role: (typeof BUYER_ROLE_IDS)[number], perm: (typeof ALL_BUYER_PERMISSIONS)[number]) => buyerPermissionsFor([role]).has(perm);
 
@@ -34,9 +34,13 @@ describe("buyer roles (brief §2)", () => {
     expect(new Set(buyerPermissionsFor(["BUYER_ADMINISTRATOR"]))).toEqual(new Set(ALL_BUYER_PERMISSIONS));
   });
 
-  it("Warehouse Manager: receive, scan, manage warehouse locations and transfers — but not dispatch or users", () => {
-    for (const p of ["buyer.receiving.scan", "buyer.warehouse.manage", "buyer.warehouse.move"] as const) expect(can("WAREHOUSE_MANAGER", p)).toBe(true);
-    for (const p of ["buyer.dispatch.create", "buyer.returns.receive", "buyer.users.manage"] as const) expect(can("WAREHOUSE_MANAGER", p)).toBe(false);
+  it("Warehouse Manager: receive, scan, manage warehouse locations and transfers, and receive processed cartons back — but not direct dispatch or users", () => {
+    for (const p of ["buyer.receiving.scan", "buyer.warehouse.manage", "buyer.warehouse.move", "buyer.returns.receive"] as const) expect(can("WAREHOUSE_MANAGER", p)).toBe(true);
+    for (const p of ["buyer.dispatch.create", "buyer.users.manage"] as const) expect(can("WAREHOUSE_MANAGER", p)).toBe(false);
+  });
+
+  it("only the roles that handle the cartons can record processed tobacco coming back; the Supervisor and Viewer read only", () => {
+    expect(buyerRoleIdsWith("buyer.returns.receive").sort()).toEqual(["BUYER_ADMINISTRATOR", "OPERATIONS_OFFICER", "WAREHOUSE_MANAGER"]);
   });
 
   it("Dispatch Clerk: creates shipments, scans bales onto the truck and exports — and nothing else that changes data", () => {

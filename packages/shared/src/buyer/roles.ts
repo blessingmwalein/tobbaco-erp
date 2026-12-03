@@ -41,6 +41,7 @@ export const BUYER_ROLES: BuyerRoleDef[] = [
       "buyer.blend.manage", // ... and run the factory blends end to end
       "buyer.blend.approve",
       "buyer.blend.collect",
+      "buyer.returns.receive", // sends a blend to the factory, so also receives the processed cartons back and stores them
       "buyer.warehouse.view",
       "buyer.warehouse.manage",
       "buyer.warehouse.move",

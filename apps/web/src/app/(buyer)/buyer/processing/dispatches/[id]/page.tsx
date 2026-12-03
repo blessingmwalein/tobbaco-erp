@@ -8,7 +8,7 @@ import type { DispatchDto, ProcessingReconciliationDto, ReceiptListItemDto } fro
 import { Badge, Button, Callout, Card, CardContent, CardHeader, CardTitle, Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, Field, KeyValue, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Textarea, toast } from "@tobacco/ui";
 import { RequireBuyerPermission } from "@/components/buyer/require-buyer-session";
 import { BuyerQueryState } from "@/components/buyer/buyer-resource";
-import { pct, ReceiptStatusBadge } from "@/components/buyer/cartons/receipt-status";
+import { pct, ReceiptStatusBadge, ReceiveRoleNote } from "@/components/buyer/cartons/receipt-status";
 import { buyerApi, describeError, saveBlob, useBuyerCan, useBuyerMutation, useBuyerQuery } from "@/lib/api";
 
 /** What was sent against what came back in cartons, the receipts, and closing the dispatch as fully processed. */
@@ -41,6 +41,8 @@ function ProcessedCard({ dispatchId, dispatchStatus }: { dispatchId: string; dis
         </div>
       </CardHeader>
       <CardContent className="space-y-4">
+        {!canReceive ? <ReceiveRoleNote /> : null}
+        {rec.error ? <Callout tone="danger" title="Could not load what came back">{describeError(rec.error)} If this keeps happening, the processed-cartons database update may not have been applied yet.</Callout> : null}
         {r ? (
           <KeyValue columns={3} items={[
             { label: "Sent", value: `${r.sentBales} bales · ${r.sentKg} kg` },

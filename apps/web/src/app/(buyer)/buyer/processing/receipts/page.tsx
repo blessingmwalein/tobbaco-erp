@@ -7,7 +7,7 @@ import type { ReceiptListItemDto } from "@tobacco/shared";
 import { Button, DataTable, type ColumnDef } from "@tobacco/ui";
 import { RequireBuyerPermission } from "@/components/buyer/require-buyer-session";
 import { BuyerQueryState } from "@/components/buyer/buyer-resource";
-import { ReceiptStatusBadge } from "@/components/buyer/cartons/receipt-status";
+import { ReceiptStatusBadge, ReceiveRoleNote } from "@/components/buyer/cartons/receipt-status";
 import { useBuyerCan, useBuyerQuery } from "@/lib/api";
 import { PageIntro } from "../../_components/buyer-data";
 
@@ -27,6 +27,7 @@ export default function ReceiptsPage() {
   return (
     <RequireBuyerPermission permission="buyer.processing.view">
       <PageIntro title="Processed Tobacco Received" description="Processed tobacco coming back from the factory in cartons. Each carton gets its own barcode label and is scanned onto a deck in the processed warehouse." actions={canReceive ? <Button onClick={() => router.push("/buyer/processing/receipts/new")} data-testid="new-receipt"><Plus /> Receive processed tobacco</Button> : undefined} />
+      {!canReceive ? <div className="mb-4"><ReceiveRoleNote /></div> : null}
       <BuyerQueryState loading={q.isLoading} error={q.error} retry={() => void q.refetch()}>
         <DataTable columns={columns} data={q.data?.items ?? []} searchPlaceholder="Search receipts" emptyIcon={PackageOpen} emptyTitle="Nothing received yet" emptyDescription="When the factory returns processed tobacco, record it here." getRowId={(r) => r.id} onRowClick={(r) => router.push(`/buyer/processing/receipts/${r.id}`)} aria-label="Receipts" hidePagerWhenSinglePage />
       </BuyerQueryState>

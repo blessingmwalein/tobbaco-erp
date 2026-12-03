@@ -72,14 +72,16 @@ describeDb("processed cartons", () => {
     await h?.close();
   });
 
-  it("the operations officer and the administrator receive; the warehouse manager, supervisor and viewer only read", async () => {
+  it("the operations officer, the warehouse manager and the administrator receive; the supervisor and viewer only read", async () => {
     const d = await dispatchOf(2);
     const w = await processedWarehouse([null]);
     const body = { dispatchId: d.id, warehouseId: w.id, lines: [{ grade: "P1", cartons: 2, massKg: "10.0" }] };
-    for (const t of [manager, supervisor, viewer]) await post(t, `${P}/receipts`, body).expect(403);
+    for (const t of [supervisor, viewer]) await post(t, `${P}/receipts`, body).expect(403);
+    const byManager = await receive(d.id, w.id, body.lines, manager);
+    await scan(manager, byManager.id, byManager.cartonList[0]!.barcode).expect(201); // the manager stores the cartons too
     const r = await receive(d.id, w.id, body.lines, admin);
-    for (const t of [manager, supervisor, viewer]) await get(t, `${P}/receipts/${r.id}`).expect(200);
-    for (const t of [manager, supervisor, viewer]) {
+    for (const t of [supervisor, viewer]) await get(t, `${P}/receipts/${r.id}`).expect(200);
+    for (const t of [supervisor, viewer]) {
       await get(t, `${P}/receipts/${r.id}/labels`).expect(403);
       await scan(t, r.id, r.cartonList[0]!.barcode).expect(403);
       await post(t, `${P}/reconciliation/${d.id}/close`, { explanation: "Nothing more to come" }).expect(403);

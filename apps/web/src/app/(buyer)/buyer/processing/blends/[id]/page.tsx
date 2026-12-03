@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { ArrowLeft, Ban, CheckCircle2, Download, FileText, Pencil, Printer, Send, Undo2, Repeat2 } from "lucide-react";
+import { ArrowLeft, Ban, CheckCircle2, Download, FileText, PackageOpen, Pencil, Printer, Send, Undo2, Repeat2 } from "lucide-react";
 import type { BlendCollectResultDto, BlendDto, BlendReservationDto } from "@tobacco/shared";
 import type { CreateBlendInput } from "@tobacco/validation";
 import { Badge, BarcodeScannerInput, Button, Callout, Card, CardContent, CardHeader, CardTitle, ConfirmDialog, Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, Field, Input, KeyValue, ScanHistory, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Textarea, toast } from "@tobacco/ui";
@@ -127,7 +127,9 @@ function Workspace({ blend, onChanged }: { blend: BlendDto; onChanged: () => voi
           </> : <p className="text-sm text-muted-foreground">Waiting for a supervisor to approve it. Approving reserves the oldest bales of each grade.</p>) : null}
           {(picking || s === "COLLECTED") && canCollect ? <Button variant={picking ? "primary" : "secondary"} onClick={() => void download(`${base}/picking-sheet`, `picking-instructions_${blend.reference}.pdf`)} data-testid="print-picking"><Printer /> Print Picking Instructions</Button> : null}
           {s === "COLLECTED" && canCollect ? <Button variant="success" onClick={() => setDispatchOpen(true)} data-testid="dispatch-blend"><Send /> Dispatch to factory</Button> : null}
+          {s === "DISPATCHED" && blend.dispatch && can("buyer.returns.receive") ? <Button asChild><Link href={`/buyer/processing/receipts/new?dispatchId=${blend.dispatch.id}`} data-testid="receive-processed"><PackageOpen /> Receive processed tobacco</Link></Button> : null}
           {s === "DISPATCHED" && blend.dispatch ? <Button variant="secondary" onClick={() => void download(`/buyer/processing/dispatches/${blend.dispatch!.id}/note`, "dispatch-note.pdf")} data-testid="dispatch-note"><Download /> Dispatch note (PDF)</Button> : null}
+          {s === "DISPATCHED" && blend.dispatch && !can("buyer.returns.receive") ? <p className="text-sm text-muted-foreground">When the factory returns the cartons, the Warehouse Manager or Operations Officer records them from the dispatch.</p> : null}
           {["DRAFT", "PENDING_APPROVAL", "APPROVED", "PICKING", "COLLECTED"].includes(s) && canManage ? <Button variant="ghost" onClick={() => setCancelOpen(true)} data-testid="cancel-blend"><Ban /> Cancel blend</Button> : null}
           {s === "APPROVED" && !canCollect ? <p className="text-sm text-muted-foreground">The bales are reserved. Warehouse staff print the picking instructions and collect them.</p> : null}
         </CardContent>
