@@ -207,6 +207,8 @@ Invalid scans create visible exceptions, including:
 
 A bale cannot be scanned twice.
 
+**Scanned a wrong bale by mistake?** Each wrong or rejected scan stays open as an exception, and an open exception stops the session from being confirmed ("Resolve all receiving exceptions before confirmation"). Once you have scanned the right bales, the exceptions appear on the **Dry Stock Management** page under the scanner (and in the reconciliation drawer): press **Close** on one, or **Close all N exceptions**, and give a short note (it starts as "Scanned by mistake; the correct bales were scanned afterwards."). The note, your name and the time are kept in the audit history. **Confirm session** then works, as long as every dispatched bale has been received. Closing an exception does not receive anything: a bale of the shipment that was never scanned still blocks the confirmation.
+
 ## 9. Open reconciliation
 
 Open:
@@ -228,10 +230,9 @@ The drawer compares:
 The session cannot be confirmed until:
 
 - Every dispatched shipment bale is received.
-- No scan disputes remain.
-- All exceptions are resolved.
+- All exceptions are closed (a wrong scan that has already been closed no longer counts; it stays in the history as a rejected scan).
 
-Exceptions can be resolved with a resolution note.
+Exceptions are closed with a resolution note, one at a time or all together.
 
 ## 10. Confirm reconciliation
 

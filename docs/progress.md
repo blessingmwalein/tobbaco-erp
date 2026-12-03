@@ -181,6 +181,13 @@ Processed tobacco comes back from the factory in cartons: receive against a disp
 - **Verified by reading, not by scanning:** the Code 39 label sheet was checked structurally and by eye. Scan a real printed sheet at the barcode station before relying on it.
 - **Owner action:** run `pnpm --filter @tobacco/api prisma:migrate:deploy` (migration `20261208000000_buyer_cartons`); under **Decks & Pallets** add a warehouse of the *processed* kind with its bays and decks before receiving cartons; the Warehouse Manager, the Operations Officer or an Administrator does the receiving (the Supervisor can read but not receive). *Changed 2026-12-02 after the owner could not see the buttons: the Warehouse Manager already sends a blend to the factory, so it now receives the cartons back too; the receive buttons are also on Dispatch History and the sent blend, and a role without the permission sees a note instead of nothing.*
 
+### Buyer Portal — closing receiving exceptions (2026-12-03) ✅ built · ⏳ database and browser checks deferred
+A Dry Stock session with mistaken scans could not be confirmed: the exceptions had no close button on the scanning page, and the reconciliation drawer kept the Confirm button disabled for any past wrong scan even after it was resolved (the server only ever counted open exceptions).
+- [x] **API** (`/receiving/sessions/:id`): `GET …/exceptions` (light list) and `POST …/exceptions/resolve-all` (one note closes every open exception, each audited like a single closure; needs `buyer.receiving.scan`)
+- [x] **Web:** an exceptions panel under the scanner on Dry Stock Management (Close one, or Close all, with an editable note; Confirm session stays disabled until none are open) and the same panel in the reconciliation drawer, whose Confirm button now depends only on unreceived bales and OPEN exceptions
+- [x] Tests: 4 web unit tests for the rules; **written, not yet run:** two cases in `apps/api/test/decks.e2e-spec.ts` (wrong scans block, closing with a note, audit, then confirm; a never-scanned bale still blocks; another company cannot read or close them)
+- **Owner action:** restart the API; closing needs a role that can scan (Warehouse Manager or Administrator).
+
 > **Working agreement (2026-11-26):** until every feature is built, each module is implemented on the API side with unit tests only. Web wiring, API integration tests and browser tests for all of them happen together in one end-to-end pass at the end.
 
 ## Phases 2–12 — status

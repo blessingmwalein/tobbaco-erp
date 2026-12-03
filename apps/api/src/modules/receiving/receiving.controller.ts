@@ -14,6 +14,9 @@ export class ReceivingController {
   @Post("sessions/:id/scans") @RequireBuyerPermission("buyer.receiving.scan") scan(@CurrentBuyer() p: BuyerPrincipal, @Param("id") id: string, @Body(new ZodValidationPipe(receivingScanSchema)) b: any, @ReqMeta() m: RequestMeta) { return this.service.scan(p, id, b, m); }
   @Post("sessions/:id/confirm") @RequireBuyerPermission("buyer.receiving.scan") confirm(@CurrentBuyer() p: BuyerPrincipal, @Param("id") id: string, @ReqMeta() m: RequestMeta) { return this.service.confirm(p, id, m); }
   @Post("sessions/:id/finalise") @RequireBuyerPermission("buyer.receiving.scan") finalise(@CurrentBuyer() p: BuyerPrincipal, @Param("id") id: string, @Body(new ZodValidationPipe(receivingConfirmSchema)) b: any, @ReqMeta() m: RequestMeta) { return this.service.finalise(p, id, b, m); }
+  @Get("sessions/:id/exceptions") @RequireBuyerPermission("buyer.receiving.view") exceptions(@CurrentBuyer() p: BuyerPrincipal, @Param("id") id: string) { return this.service.exceptions(p, id); }
+  /** Close every open exception of the session with one written reason (so a session with a few mistaken scans can be confirmed). */
+  @Post("sessions/:id/exceptions/resolve-all") @RequireBuyerPermission("buyer.receiving.scan") resolveAllExceptions(@CurrentBuyer() p: BuyerPrincipal, @Param("id") id: string, @Body(new ZodValidationPipe(receivingExceptionResolveSchema)) b: any, @ReqMeta() m: RequestMeta) { return this.service.resolveAllExceptions(p, id, b.resolution, m); }
   @Post("sessions/:id/exceptions/:exceptionId/resolve") @RequireBuyerPermission("buyer.receiving.scan") resolveException(@CurrentBuyer() p: BuyerPrincipal, @Param("id") id: string, @Param("exceptionId") exceptionId: string, @Body(new ZodValidationPipe(receivingExceptionResolveSchema)) b: any, @ReqMeta() m: RequestMeta) { return this.service.resolveException(p, id, exceptionId, b.resolution, m); }
 
   // ── Dry Stock: arrange the received bales on decks by grade ───────────

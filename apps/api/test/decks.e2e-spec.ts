@@ -189,6 +189,46 @@ describeDb("Dry Stock decks", () => {
     });
   });
 
+  describe("closing receiving exceptions", () => {
+    it("wrong scans block the confirmation until they are closed with a note; then the session confirms", async () => {
+      const w = await warehouseWith([5]);
+      const r = await received(w.id, ["L4OMA", "L4OMA"]); // every bale of the shipment is scanned in
+      const base = `/receiving/sessions/${r.session.id}`;
+      const other = await makePurchase(h.prisma, mz);
+      const stray = await makeBale(h.prisma, mz, other.id, buildTicketBarcode((seq += 100))); // a bale of another purchase
+      expect((await post(manager, `${base}/scans`, { barcode: stray.barcode }).expect(201)).body.scan.result).toBe("WRONG_PURCHASE");
+      expect((await post(manager, `${base}/scans`, { barcode: "1234567890" }).expect(201)).body.scan.result).toBe("INVALID_BARCODE");
+
+      const listed = (await get(viewer, `${base}/exceptions`).expect(200)).body as Array<{ id: string; kind: string; status: string; resolution: string | null }>;
+      expect(listed.filter((e) => e.status === "OPEN").map((e) => e.kind).sort()).toEqual(["INVALID_BARCODE", "WRONG_PURCHASE"]);
+      expect(code(await post(manager, `${base}/confirm`).expect(409))).toBe("RECONCILIATION_UNRESOLVED"); // "Resolve all receiving exceptions before confirmation"
+
+      await post(viewer, `${base}/exceptions/resolve-all`, { resolution: "Scanned by mistake" }).expect(403); // reading is not closing
+      await post(manager, `${base}/exceptions/resolve-all`, { resolution: "" }).expect(422); // a note is required
+      await post(manager, `${base}/exceptions/${listed[0]!.id}/resolve`, { resolution: "Put back on the dock" }).expect(201); // one at a time still works
+      expect((await post(manager, `${base}/exceptions/resolve-all`, { resolution: "Scanned by mistake; the right bales were scanned afterwards" }).expect(201)).body).toEqual({ resolved: 1 });
+      expect((await post(manager, `${base}/exceptions/resolve-all`, { resolution: "Nothing left" }).expect(201)).body).toEqual({ resolved: 0 });
+
+      const after = (await get(viewer, `${base}/exceptions`).expect(200)).body as Array<{ id: string; status: string; resolution: string | null }>;
+      expect(after.every((e) => e.status === "RESOLVED" && Boolean(e.resolution))).toBe(true);
+      expect(await h.prisma.auditLog.count({ where: { action: "receiving.exception.resolved", entityId: { in: after.map((e) => e.id) } } })).toBe(2); // who closed each, when and why is on record
+
+      await post(manager, `${base}/confirm`).expect(201);
+      expect((await h.prisma.receivingSession.findUniqueOrThrow({ where: { id: r.session.id } })).status).toBe("CONFIRMED");
+      await get(ktAdmin, `${base}/exceptions`).expect(404); // another company cannot read them
+      await post(ktAdmin, `${base}/exceptions/resolve-all`, { resolution: "Not mine" }).expect(404);
+    });
+
+    it("a bale of the shipment that was never scanned still blocks the confirmation, whatever happens to the exceptions", async () => {
+      const w = await warehouseWith([5]);
+      const r = await received(w.id, ["L4OMA", "L4OMA"]);
+      await h.prisma.receivingScan.updateMany({ where: { sessionId: r.session.id, baleId: r.bales[1]!.id }, data: { voidedAt: new Date() } }); // one bale is no longer counted as received
+      expect(code(await post(manager, `/receiving/sessions/${r.session.id}/confirm`).expect(409))).toBe("RECONCILIATION_UNRESOLVED");
+      expect((await post(manager, `/receiving/sessions/${r.session.id}/exceptions/resolve-all`, { resolution: "Nothing to close" }).expect(201)).body).toEqual({ resolved: 0 });
+      expect(code(await post(manager, `/receiving/sessions/${r.session.id}/confirm`).expect(409))).toBe("RECONCILIATION_UNRESOLVED");
+    });
+  });
+
   it("another company cannot see a deck board or arrange into it", async () => {
     const w = await warehouseWith([5]);
     expect((await get(ktAdmin, `/warehouses/${w.id}/decks`)).status).toBeGreaterThanOrEqual(400);

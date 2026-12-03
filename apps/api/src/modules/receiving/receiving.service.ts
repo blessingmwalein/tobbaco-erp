@@ -258,6 +258,35 @@ export class ReceivingService {
     return this.arrangeAll(principal, sessionId, input, meta, { requireConfirmed: true });
   }
 
+  /** A session's exceptions (wrong, unexpected or rejected scans), newest first. The open ones must be closed before the session can be confirmed. */
+  async exceptions(principal: BuyerPrincipal, sessionId: string) {
+    return this.prisma.tenantTransaction(principal.organisationId, async (tx) => {
+      const session = await tx.receivingSession.findUnique({ where: { id: sessionId }, select: { id: true } });
+      if (!session) throw AppError.notFound("Receiving session");
+      return tx.receivingException.findMany({
+        where: { sessionId },
+        orderBy: { raisedAt: "desc" },
+        select: { id: true, barcode: true, kind: true, explanation: true, status: true, raisedAt: true, resolvedAt: true, resolution: true },
+      });
+    });
+  }
+
+  /**
+   * Close EVERY open exception of a session with one written reason, so a session with a few mistaken scans (the right bales were scanned
+   * afterwards) can be confirmed. Each closure is audited like a single one: who closed it, when, and why.
+   */
+  async resolveAllExceptions(principal: BuyerPrincipal, sessionId: string, resolution: string, meta: RequestMeta) {
+    return this.prisma.tenantTransaction(principal.organisationId, async (tx) => {
+      const session = await tx.receivingSession.findUnique({ where: { id: sessionId }, select: { id: true, reference: true } });
+      if (!session) throw AppError.notFound("Receiving session");
+      const open = await tx.receivingException.findMany({ where: { sessionId, status: "OPEN" } });
+      if (!open.length) return { resolved: 0 };
+      const claimed = await tx.receivingException.updateMany({ where: { id: { in: open.map((e) => e.id) }, sessionId, status: "OPEN" }, data: { status: "RESOLVED", resolvedById: principal.id, resolvedAt: new Date(), resolution } });
+      for (const e of open) await this.audit.record(tx, principal, { action: "receiving.exception.resolved", entityType: "ReceivingException", entityId: e.id, entityRef: e.barcode, previous: e, next: { status: "RESOLVED", resolution, closedWith: open.length > 1 ? `${open.length} exceptions of ${session.reference}` : session.reference }, reason: resolution, organisationId: principal.organisationId }, meta);
+      return { resolved: claimed.count };
+    });
+  }
+
   async resolveException(principal: BuyerPrincipal, sessionId: string, exceptionId: string, resolution: string, meta: RequestMeta) {
     return this.prisma.tenantTransaction(principal.organisationId, async (tx) => {
       const exception = await tx.receivingException.findFirst({ where: { id: exceptionId, sessionId, status: "OPEN" } });

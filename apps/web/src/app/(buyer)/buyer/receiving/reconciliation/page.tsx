@@ -6,7 +6,9 @@ import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitl
 import { RequireBuyerPermission } from "@/components/buyer/require-buyer-session";
 import { BuyerSelect } from "@/components/buyer/buyer-resource";
 import { ArrangeWorkspace } from "@/components/buyer/decks/arrange-workspace";
-import { buyerApi, describeError, useBuyerMutation, useBuyerQuery } from "@/lib/api";
+import { canConfirmSession, openExceptionsOf } from "@/components/buyer/receiving/exceptions";
+import { ReceivingExceptionsPanel } from "@/components/buyer/receiving/exceptions-panel";
+import { buyerApi, describeError, useBuyerCan, useBuyerMutation, useBuyerQuery } from "@/lib/api";
 import { LoadingTable, PageIntro } from "../../_components/buyer-data";
 
 type Bale = {
@@ -47,8 +49,8 @@ export default function ReceivingReconciliationPage() {
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [status, setStatus] = useState("");
-  const [resolution, setResolution] = useState<Record<string, string>>({});
   const [actionError, setActionError] = useState<string | null>(null);
+  const canScan = useBuyerCan()("buyer.receiving.scan");
 
   const sessions = useBuyerQuery<Session[]>("/receiving/sessions", undefined, { key: ["receiving/reconciliation"] });
   const detail = useBuyerQuery<SessionDetail>(
@@ -79,16 +81,12 @@ export default function ReceivingReconciliationPage() {
   const receivedBales = detail.data?.scans?.filter((scan) => scan.result === "RECEIVED" && scan.bale).map((scan) => scan.bale!) ?? [];
   const receivedBarcodes = new Set(receivedBales.map((bale) => bale.barcode));
   const missingBales = detail.data?.shipment?.bales.map((line) => line.bale).filter((bale) => !receivedBarcodes.has(bale.barcode)) ?? [];
+  // rejected scans stay in the history for good; only the ones still OPEN (and bales not yet received) hold the confirmation back
   const scanDisputes = detail.data?.scans?.filter((scan) => scan.result !== "RECEIVED") ?? [];
-  const openExceptions = detail.data?.exceptions?.filter((exception) => exception.status === "OPEN") ?? [];
-  const canConfirm = Boolean(detail.data?.status === "OPEN" && !missingBales.length && !scanDisputes.length && !openExceptions.length);
+  const openExceptions = openExceptionsOf(detail.data?.exceptions);
+  const canConfirm = canConfirmSession({ status: detail.data?.status ?? "", missingBales: missingBales.length, openExceptions: openExceptions.length });
   const canArrange = (detail.data?.status === "OPEN" || detail.data?.status === "CONFIRMED") && receivedBales.length > 0;
 
-  const resolve = useBuyerMutation(
-    (body: { sessionId: string; exceptionId: string; resolution: string }) =>
-      buyerApi.post(`/receiving/sessions/${body.sessionId}/exceptions/${body.exceptionId}/resolve`, { resolution: body.resolution }),
-    { invalidate: [["receiving/session", selectedId]], toastError: false },
-  );
   const confirm = useBuyerMutation(
     (sessionId: string) => buyerApi.post(`/receiving/sessions/${sessionId}/confirm`),
     { invalidate: [["receiving/session", selectedId], ["receiving/reconciliation"], ["receiving/sessions"]], success: "Receiving reconciliation confirmed", toastError: false },
@@ -96,17 +94,6 @@ export default function ReceivingReconciliationPage() {
   function selectSession(session: Session) {
     setSelectedId(session.id);
     setActionError(null);
-  }
-
-  async function resolveException(exceptionId: string) {
-    if (!selectedId || !resolution[exceptionId]?.trim()) return;
-    setActionError(null);
-    try {
-      await resolve.mutateAsync({ sessionId: selectedId, exceptionId, resolution: resolution[exceptionId].trim() });
-      setResolution((current) => ({ ...current, [exceptionId]: "" }));
-    } catch (error) {
-      setActionError(describeError(error));
-    }
   }
 
   async function confirmReconciliation() {
@@ -147,11 +134,9 @@ export default function ReceivingReconciliationPage() {
               missingBales={missingBales}
               scanDisputes={scanDisputes}
               openExceptions={openExceptions}
-              resolution={resolution}
+              canClose={canScan}
+              onClosed={() => { setActionError(null); void detail.refetch(); }}
               canConfirm={canConfirm}
-              resolving={resolve.isPending}
-              onResolutionChange={(id, value) => setResolution((current) => ({ ...current, [id]: value }))}
-              onResolve={(id) => void resolveException(id)}
               onConfirm={() => void confirmReconciliation()}
               onArrange={() => setConfirmOpen(true)}
               confirming={confirm.isPending}
@@ -183,13 +168,11 @@ function ReconciliationDetail({
   missingBales,
   scanDisputes,
   openExceptions,
-  resolution,
+  canClose,
+  onClosed,
   canConfirm,
   canArrange,
   confirming,
-  resolving,
-  onResolutionChange,
-  onResolve,
   onConfirm,
   onArrange,
 }: {
@@ -199,13 +182,11 @@ function ReconciliationDetail({
   missingBales: Bale[];
   scanDisputes: NonNullable<SessionDetail["scans"]>;
   openExceptions: NonNullable<SessionDetail["exceptions"]>;
-  resolution: Record<string, string>;
+  canClose: boolean;
+  onClosed: () => void;
   canConfirm: boolean;
   canArrange: boolean;
   confirming: boolean;
-  resolving: boolean;
-  onResolutionChange: (id: string, value: string) => void;
-  onResolve: (id: string) => void;
   onConfirm: () => void;
   onArrange: () => void;
 }) {
@@ -221,20 +202,19 @@ function ReconciliationDetail({
           { label: "Expected bales", value: manifestBales.length || detail.shipment?.expectedBales || detail.purchase?.totalBales },
           { label: "Received bales", value: receivedBales.length },
           { label: "Missing bales", value: missingBales.length },
-          { label: "Scan disputes", value: scanDisputes.length },
-          { label: "Open exceptions", value: openExceptions.length },
+          { label: "Rejected scans (all time)", value: scanDisputes.length },
+          { label: "Exceptions still open", value: openExceptions.length },
           { label: "Status", value: detail.status },
         ]} />
-        {missingBales.length || scanDisputes.length || openExceptions.length ? (
+        {detail.status === "OPEN" && (missingBales.length || openExceptions.length) ? (
           <div className="rounded-xl border border-danger/30 bg-danger-soft p-4 text-sm">
-            <p className="font-semibold text-danger-text">Reconciliation cannot be confirmed</p>
+            <p className="font-semibold text-danger-text">Reconciliation cannot be confirmed yet</p>
             <ul className="mt-2 list-disc space-y-1 pl-5 text-danger-text">
               {missingBales.length ? <li>{missingBales.length} imported bale(s) have not been received.</li> : null}
-              {scanDisputes.map((scan) => <li key={scan.id}>{scan.barcode}: {scan.result.replaceAll("_", " ").toLowerCase()}.</li>)}
-              {openExceptions.map((exception) => <li key={exception.id}>{exception.barcode}: {exception.explanation}</li>)}
+              {openExceptions.length ? <li>{openExceptions.length} wrong or rejected scan(s) still need closing: close them below.</li> : null}
             </ul>
           </div>
-        ) : <div className="rounded-xl border border-success/30 bg-success-soft p-4 text-sm text-success-text">All imported bales match the receiving scans. Confirm the reconciliation, then arrange the bales on decks.</div>}
+        ) : detail.status === "OPEN" ? <div className="rounded-xl border border-success/30 bg-success-soft p-4 text-sm text-success-text">All imported bales match the receiving scans{scanDisputes.length ? " and the wrong scans have been closed" : ""}. Confirm the reconciliation, then arrange the bales on decks.</div> : null}
         {manifestBales.length ? <div>
           <h3 className="mb-2 text-sm font-semibold">Imported manifest vs received</h3>
           <div className="max-h-72 overflow-auto rounded-xl border border-border">
@@ -244,10 +224,7 @@ function ReconciliationDetail({
             </Table>
           </div>
         </div> : null}
-        {openExceptions.length ? <div className="space-y-3">
-          <h3 className="text-sm font-semibold">Resolve discrepancies</h3>
-          {openExceptions.map((exception) => <div key={exception.id} className="rounded-xl border border-border p-3"><p className="text-sm">{exception.barcode} · {exception.explanation}</p><div className="mt-2 flex gap-2"><Input value={resolution[exception.id] ?? ""} onChange={(event) => onResolutionChange(exception.id, event.target.value)} placeholder="Explain how this was resolved" /><Button size="sm" disabled={!resolution[exception.id]?.trim()} loading={resolving} onClick={() => onResolve(exception.id)}>Resolve</Button></div></div>)}
-        </div> : null}
+        <ReceivingExceptionsPanel sessionId={detail.id} exceptions={openExceptions} canClose={canClose} onChanged={onClosed} />
         <div className="flex flex-col gap-2">
           {detail.status === "OPEN" ? <Button className="w-full" variant="success" disabled={!canConfirm} loading={confirming} onClick={onConfirm}>Confirm reconciliation</Button> : detail.status === "ALLOCATED" ? <Badge tone="success">Reconciliation allocated</Badge> : null}
           {canArrange ? <Button className="w-full" variant={detail.status === "CONFIRMED" ? "success" : "secondary"} onClick={onArrange} data-testid="arrange-on-decks"><Layers /> {detail.status === "CONFIRMED" ? "Arrange on decks and finish" : "Arrange on decks"}</Button> : null}

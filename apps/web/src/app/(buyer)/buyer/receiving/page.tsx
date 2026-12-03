@@ -18,6 +18,8 @@ import {
 import { RequireBuyerPermission } from "@/components/buyer/require-buyer-session";
 import { buyerApi, describeError, useBuyerCan, useBuyerMutation, useBuyerQuery } from "@/lib/api";
 import { BuyerQueryState } from "@/components/buyer/buyer-resource";
+import { openExceptionsOf } from "@/components/buyer/receiving/exceptions";
+import { ReceivingExceptionsPanel, useReceivingExceptions } from "@/components/buyer/receiving/exceptions-panel";
 import { PageIntro } from "../_components/buyer-data";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -75,6 +77,8 @@ export default function ReceivingPage() {
   // ── Data ────────────────────────────────────────────────────────────────
   const shipmentsQ = useBuyerQuery<Shipment[]>("/buyer/shipments", { status: "ARRIVED" }, { key: ["receiving-shipments"] });
   const sessionsQ  = useBuyerQuery<Session[]>("/receiving/sessions", undefined,            { key: ["receiving/sessions"] });
+  const exceptionsQ = useReceivingExceptions(active?.id);
+  const openExceptions = openExceptionsOf(active ? exceptionsQ.data : undefined);
 
   const openSessions = useMemo(
     () => new Map((sessionsQ.data ?? []).filter((s) => s.status === "OPEN" && s.shipment?.id).map((s) => [s.shipment!.id, s])),
@@ -88,7 +92,7 @@ export default function ReceivingPage() {
   );
   const scan = useBuyerMutation(
     (body: { id: string; barcode: string }) => buyerApi.post(`/receiving/sessions/${body.id}/scans`, { barcode: body.barcode }),
-    { invalidate: [["receiving/sessions"]], toastError: false },
+    { invalidate: [["receiving/sessions"], ["receiving/exceptions"]], toastError: false },
   );
   const confirmSession = useBuyerMutation(
     (id: string) => buyerApi.post(`/receiving/sessions/${id}/confirm`),
@@ -133,7 +137,7 @@ export default function ReceivingPage() {
       setBarcode("");
       setLastScan(null);
       setScanError(null);
-    } catch (e) { setScanError(describeError(e)); }
+    } catch (e) { setScanError(describeError(e)); void exceptionsQ.refetch(); }
   }
 
   function continueSession(session: Session) {
@@ -276,6 +280,9 @@ export default function ReceivingPage() {
               <Callout tone="danger" title="Receiving action failed">{scanError}</Callout>
             )}
 
+            {/* Wrong or rejected scans still to close before the session can be confirmed */}
+            <ReceivingExceptionsPanel sessionId={active.id} exceptions={exceptionsQ.data} canClose={canScan} onChanged={() => setScanError(null)} />
+
             {/* Last received bale */}
             {lastScan && (
               <Card className="border-success/40 bg-success/5">
@@ -299,8 +306,9 @@ export default function ReceivingPage() {
             )}
 
             {/* Confirm */}
-            <div className="flex justify-end">
-              <Button variant="success" onClick={() => void finish()} loading={confirmSession.isPending}>
+            <div className="flex items-center justify-end gap-3">
+              {openExceptions.length ? <p className="text-sm text-muted-foreground">Close the {openExceptions.length === 1 ? "exception" : `${openExceptions.length} exceptions`} above to confirm.</p> : null}
+              <Button variant="success" onClick={() => void finish()} loading={confirmSession.isPending} disabled={openExceptions.length > 0} data-testid="confirm-session">
                 <CheckCircle2 /> Confirm session
               </Button>
             </div>
