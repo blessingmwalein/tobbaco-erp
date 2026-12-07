@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { ACCOUNTS, navLabels, signInBuyer } from "./helpers";
 
 /**
- * Dry Stock decks in the browser: the warehouse manager sets up a bay and a deck (capacity, grade set aside, pallet label); everyone who can
+ * Stock Management decks in the browser: the warehouse manager sets up a bay and a deck (capacity, grade set aside, pallet label); everyone who can
  * see warehouses sees the deck board; a viewer gets no buttons to change it. Runs against the REAL API on a database that was reset first
  * (`pnpm e2e:buyer`). Arranging received bales is covered end to end by the API specs (`decks.e2e-spec.ts`).
  */
@@ -11,11 +11,11 @@ const tag = String(Date.now()).slice(-5);
 test.describe.configure({ mode: "serial" });
 
 test.describe("Buyer Portal — decks and pallets (real API)", () => {
-  test("the sidebar offers Decks & Pallets and Dry Stock Management", async ({ page }) => {
+  test("the sidebar offers Decks & Pallets and Stock Management", async ({ page }) => {
     await signInBuyer(page, ACCOUNTS.warehouse);
     const labels = await navLabels(page);
     expect(labels).toContain("Decks & Pallets");
-    expect(labels).toContain("Dry Stock Management");
+    expect(labels).toContain("Stock Management");
   });
 
   test("a warehouse manager adds a bay and a deck with a capacity, a grade and a pallet label", async ({ page }) => {

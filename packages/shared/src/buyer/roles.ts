@@ -45,6 +45,7 @@ export const BUYER_ROLES: BuyerRoleDef[] = [
       "buyer.warehouse.view",
       "buyer.warehouse.manage",
       "buyer.warehouse.move",
+      "buyer.component.assign", // classifies bales by tobacco component at receiving and corrects it later
       "buyer.processing.view",
       "buyer.traceability.view",
       "buyer.reports.view",
@@ -65,6 +66,7 @@ export const BUYER_ROLES: BuyerRoleDef[] = [
       "buyer.blend.manage", // the supervisor approves the blend and reserves the bales
       "buyer.blend.approve",
       "buyer.warehouse.view",
+      "buyer.component.assign", // the supervisor can correct a bale's component
       "buyer.processing.view",
       "buyer.traceability.view",
       "buyer.reports.view",

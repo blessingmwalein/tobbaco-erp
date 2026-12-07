@@ -1,12 +1,13 @@
 import { Inject, Injectable } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
 import { checkTicketBarcode, type ShortfallOutcome, type ShortfallStatus } from "@tobacco/shared";
-import { checkCanConfirmReceiving } from "@tobacco/validation";
+import { checkCanConfirmReceiving, checkComponentChoice, componentKey } from "@tobacco/validation";
 import { AppError } from "../../common/app-error";
 import type { RequestMeta } from "../../common/decorators";
 import type { BuyerPrincipal } from "../../common/principal";
 import { PrismaService } from "../../database/prisma.service";
 import { AuditService } from "../audit/audit.service";
+import { loadComponents } from "../components/components.service";
 import { DeckArranger, type Placement } from "../ledger/deck-arranger.service";
 import { LedgerService, makeLedgerCtx } from "../ledger/ledger.service";
 import { currentShortfalls } from "../reconciliation/reconciliation.aggregate";
@@ -85,8 +86,13 @@ export class ReceivingService {
     return created;
   }
 
-  async scan(principal: BuyerPrincipal, sessionId: string, input: { barcode: string; massKg?: string; warehouseId?: string; bayId?: string; rowId?: string; note?: string }, meta: RequestMeta) {
+  async scan(principal: BuyerPrincipal, sessionId: string, input: { barcode: string; massKg?: string; warehouseId?: string; bayId?: string; rowId?: string; note?: string; component?: string }, meta: RequestMeta) {
     return this.prisma.tenantTransaction(principal.organisationId, async (tx) => {
+      // the tobacco component to record on the bale (Lamina, Fines, ...): it must be one the company has and has switched on
+      if (input.component) {
+        const choice = checkComponentChoice(input.component, await loadComponents(tx, principal.organisationId));
+        if (!choice.ok) throw AppError.unprocessable(choice.code, choice.message);
+      }
       const session = await tx.receivingSession.findUnique({ where: { id: sessionId }, include: { shipment: { include: { bales: { include: { bale: true } } } } } });
       if (!session) throw AppError.notFound("Receiving session");
       if (session.status !== "OPEN") throw AppError.conflict("SESSION_CLOSED", "This receiving session is no longer open");
@@ -108,6 +114,11 @@ export class ReceivingService {
       if (result === "DUPLICATE_SCAN") throw AppError.conflict("DUPLICATE_SCAN", "Bale already scanned");
       if (result === "RECEIVED") {
         await this.ledger.receive(makeLedgerCtx(tx, principal), bale, { session: { type: "RECEIVING_SESSION", id: session.id, label: session.reference }, location: null, massKg: input.massKg });
+        if (input.component && componentKey(bale.component) !== componentKey(input.component)) {
+          await tx.bale.update({ where: { id: bale.id }, data: { component: input.component } });
+          await this.audit.record(tx, principal, { action: "bale.component.changed", entityType: "Bale", entityId: bale.id, entityRef: bale.barcode, previous: { component: bale.component ?? null }, next: { component: input.component }, reason: `Set while receiving ${session.reference}`, organisationId: principal.organisationId }, meta);
+          bale.component = input.component;
+        }
       }
       const scan = await tx.receivingScan.create({ data: { sessionId: session.id, buyerOrganisationId: principal.organisationId, barcode: raw, result, baleId: bale?.id ?? null, massKg: input.massKg ?? null, warehouseId: null, bayId: null, rowId: null, scannedById: principal.id, note: input.note ?? null } });
       if (result === "RECEIVED" && bale) await tx.buyerShipmentBale.update({ where: { shipmentId_baleId: { shipmentId: session.shipment.id, baleId: bale.id } }, data: { status: "RECEIVED", receivedAt: new Date() } });
@@ -152,7 +163,7 @@ export class ReceivingService {
     });
   }
 
-  // ── Dry Stock: arrange the received bales on decks by grade ───────────
+  // ── Stock Management: arrange the received bales on decks by grade ───────────
   /** What the arrange screen needs: how many received bales are on a deck, which are not (by grade), and where the truck is being received. */
   async arrangement(principal: BuyerPrincipal, sessionId: string) {
     return this.prisma.tenantTransaction(principal.organisationId, async (tx) => {

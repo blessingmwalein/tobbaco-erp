@@ -137,13 +137,13 @@ function Workspace({ blend, onChanged }: { blend: BlendDto; onChanged: () => voi
 
       {/* ── the recipe ── */}
       <Card>
-        <CardHeader><CardTitle>Recipe by grade</CardTitle></CardHeader>
+        <CardHeader><CardTitle>Recipe by grade and component</CardTitle></CardHeader>
         <CardContent>
           <Table aria-label="Recipe">
-            <TableHeader><TableRow><TableHead>Grade</TableHead><TableHead className="text-right">Asked</TableHead><TableHead className="text-right">Reserved</TableHead><TableHead className="text-right">Collected</TableHead></TableRow></TableHeader>
+            <TableHeader><TableRow><TableHead>Grade</TableHead><TableHead>Component</TableHead><TableHead className="text-right">Asked</TableHead><TableHead className="text-right">Reserved</TableHead><TableHead className="text-right">Collected</TableHead></TableRow></TableHeader>
             <TableBody>
               {blend.lines.map((l) => (
-                <TableRow key={l.id}><TableCell className="font-medium">{l.grade}</TableCell><TableCell className="text-right">{l.bales}</TableCell><TableCell className="text-right">{l.reserved || "—"}</TableCell><TableCell className="text-right">{l.reserved ? l.collected : "—"}</TableCell></TableRow>
+                <TableRow key={l.id}><TableCell className="font-medium">{l.grade}</TableCell><TableCell data-testid="line-component">{l.componentName ?? <span className="text-muted-foreground">Any</span>}</TableCell><TableCell className="text-right">{l.bales}</TableCell><TableCell className="text-right">{l.reserved || "—"}</TableCell><TableCell className="text-right">{l.reserved ? l.collected : "—"}</TableCell></TableRow>
               ))}
               <TableRow><TableCell className="font-semibold">Total</TableCell><TableCell className="text-right font-semibold">{blend.totalBales}</TableCell><TableCell className="text-right font-semibold">{reserved ? blend.progress.total : "—"}</TableCell><TableCell className="text-right font-semibold">{reserved ? blend.progress.collected : "—"}</TableCell></TableRow>
             </TableBody>
@@ -176,13 +176,14 @@ function Workspace({ blend, onChanged }: { blend: BlendDto; onChanged: () => voi
           <CardContent>
             <div className="max-h-[32rem] overflow-auto rounded-xl border border-border">
               <Table aria-label="Reserved bales">
-                <TableHeader><TableRow><TableHead>Where</TableHead><TableHead>Barcode</TableHead><TableHead>Grade</TableHead><TableHead>Grower / lot</TableHead><TableHead className="text-right">Mass (kg)</TableHead><TableHead>Collected</TableHead><TableHead /></TableRow></TableHeader>
+                <TableHeader><TableRow><TableHead>Where</TableHead><TableHead>Barcode</TableHead><TableHead>Grade</TableHead><TableHead>Component</TableHead><TableHead>Grower / lot</TableHead><TableHead className="text-right">Mass (kg)</TableHead><TableHead>Collected</TableHead><TableHead /></TableRow></TableHeader>
                 <TableBody>
                   {blend.reservations.map((r) => (
                     <TableRow key={r.id} data-testid={`reserved-${r.barcode}`}>
                       <TableCell className="text-sm">{where(r)}</TableCell>
                       <TableCell className="font-mono text-xs">{r.barcode}</TableCell>
                       <TableCell>{r.grade}</TableCell>
+                      <TableCell>{r.componentName ?? <span className="text-muted-foreground">Not set</span>}</TableCell>
                       <TableCell>{[r.growerNo, r.lotNo].filter(Boolean).join(" / ") || "—"}</TableCell>
                       <TableCell className="text-right">{r.massKg}</TableCell>
                       <TableCell>{r.collected ? <Badge tone="success" dot>{r.collectedByName ?? "Collected"}</Badge> : <Badge tone="outline">Not yet</Badge>}</TableCell>
@@ -227,7 +228,7 @@ function Workspace({ blend, onChanged }: { blend: BlendDto; onChanged: () => voi
         open={approveOpen}
         onOpenChange={setApproveOpen}
         title="Approve this blend?"
-        description={`The system reserves the oldest bales of each grade: ${blend.lines.map((l) => `${l.bales} × ${l.grade}`).join(", ")}. If any grade is short, nothing is reserved and you are told which.`}
+        description={`The system reserves the oldest bales of each grade: ${blend.lines.map((l) => `${l.bales} × ${l.componentName ? `${l.grade} · ${l.componentName}` : l.grade}`).join(", ")}. If any line is short, nothing is reserved and you are told which.`}
         confirmLabel="Approve and reserve"
         tone="success"
         loading={act.isPending}
@@ -252,7 +253,7 @@ function Workspace({ blend, onChanged }: { blend: BlendDto; onChanged: () => voi
 
       <Dialog open={Boolean(swapTarget)} onOpenChange={(o) => { if (!o) { setSwapTarget(null); setText(""); } }}>
         <DialogContent>
-          <DialogHeader><DialogTitle>Swap bale {swapTarget?.barcode}</DialogTitle><DialogDescription>The bale cannot be found or is unfit. It is replaced by the next oldest bale of grade {swapTarget?.grade} that no blend holds.</DialogDescription></DialogHeader>
+          <DialogHeader><DialogTitle>Swap bale {swapTarget?.barcode}</DialogTitle><DialogDescription>The bale cannot be found or is unfit. It is replaced by the next oldest bale of grade {swapTarget?.grade}{swapTarget?.componentName ? ` · ${swapTarget.componentName}` : ""} that no blend holds.</DialogDescription></DialogHeader>
           <DialogBody><Field label="Reason (optional)"><Input value={text} onChange={(e) => setText(e.target.value)} aria-label="Reason for the swap" /></Field></DialogBody>
           <DialogFooter><Button variant="secondary" onClick={() => setSwapTarget(null)}>Cancel</Button><Button loading={act.isPending} onClick={() => run("swap", { baleId: swapTarget!.baleId, reason: text.trim() || undefined }, "Bale swapped", () => { setSwapTarget(null); setText(""); })} data-testid="confirm-swap">Swap it</Button></DialogFooter>
         </DialogContent>

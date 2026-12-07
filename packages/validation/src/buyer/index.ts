@@ -18,4 +18,5 @@ export * from "./shipment-loading";
 export * from "./shortfall";
 export * from "./deck-arrange";
 export * from "./blend";
+export * from "./component";
 export * from "./carton";

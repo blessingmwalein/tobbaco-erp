@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   approveBlendSchema,
+  baleMatchesLine,
   cancelBlendSchema,
+  collectionTotals,
+  eligibleQuerySchema,
   checkBlendApproval,
   checkBlendTransition,
   checkCanDispatch,
@@ -27,7 +30,7 @@ import {
 const id = "11111111-1111-4111-8111-111111111111";
 const other = "22222222-2222-4222-8222-222222222222";
 const day = (n: number) => new Date(`2026-10-${String(n).padStart(2, "0")}T08:00:00Z`);
-const bale = (barcode: string, grade: string, receivedAt: Date | null, key = barcode): StockCandidate => ({ id: `id-${key}`, barcode, grade, receivedAt });
+const bale = (barcode: string, grade: string, receivedAt: Date | null, key = barcode, component: string | null = null): StockCandidate => ({ id: `id-${key}`, barcode, grade, component, receivedAt });
 
 describe("the recipe", () => {
   it("needs a name, a company and at least one grade with at least one bale", () => {
@@ -145,7 +148,7 @@ describe("planReservations", () => {
 
   it("reserves the oldest bales of each grade", () => {
     const plan = planReservations([{ id: "a", grade: "L4OMA", bales: 2 }, { id: "b", grade: "l3ok", bales: 1 }], stock);
-    expect(plan).toEqual({ ok: true, picks: [{ lineId: "a", grade: "L4OMA", baleIds: ["id-L4-1", "id-L4-2"] }, { lineId: "b", grade: "l3ok", baleIds: ["id-L3-1"] }] });
+    expect(plan).toEqual({ ok: true, picks: [{ lineId: "a", grade: "L4OMA", component: null, baleIds: ["id-L4-1", "id-L4-2"] }, { lineId: "b", grade: "l3ok", component: null, baleIds: ["id-L3-1"] }] });
   });
 
   it("is all or nothing, and names every short grade at once", () => {
@@ -178,6 +181,89 @@ describe("planReservations", () => {
 
   it("shortageMessage words one and many", () => {
     expect(shortageMessage([{ grade: "G", needed: 4, available: 1 }])).toContain("G needs 4, 1 available");
+  });
+});
+
+describe("tobacco components in a blend", () => {
+  const stock = [
+    bale("A1", "L4OMA", day(1), "A1", "LAMINA"), bale("A2", "L4OMA", day(2), "A2", "LAMINA"), bale("A3", "L4OMA", day(3), "A3", "FINES"),
+    bale("A4", "L4OMA", day(4), "A4", null), bale("B1", "L3OK", day(1), "B1", "LAMINA"),
+  ];
+
+  it("a recipe line may name a component; the same grade can appear once per component", () => {
+    const ok = createBlendSchema.safeParse({ name: "B", processingCompanyId: id, lines: [{ grade: "L4OMA", component: "lamina", bales: 2 }, { grade: "L4OMA", component: "FINES", bales: 1 }, { grade: "L4OMA", bales: 1 }] });
+    expect(ok.success).toBe(true);
+    expect(ok.success && ok.data.lines.map((l) => l.component)).toEqual(["LAMINA", "FINES", undefined]);
+    const dup = createBlendSchema.safeParse({ name: "B", processingCompanyId: id, lines: [{ grade: "L4OMA", component: "LAMINA", bales: 1 }, { grade: " l4oma ", component: " lamina", bales: 2 }] });
+    expect(dup.success).toBe(false);
+    expect(createBlendSchema.safeParse({ name: "B", processingCompanyId: id, lines: [{ grade: "L4OMA", component: null, bales: 1 }, { grade: "L4OMA", component: "", bales: 1 }] }).success).toBe(false); // both mean "any"
+  });
+
+  it("a line with a component draws only on that grade AND component, oldest first", () => {
+    const plan = planReservations([{ id: "a", grade: "L4OMA", component: "LAMINA", bales: 2 }], stock);
+    expect(plan).toEqual({ ok: true, picks: [{ lineId: "a", grade: "L4OMA", component: "LAMINA", baleIds: ["id-A1", "id-A2"] }] });
+  });
+
+  it("bales not classified yet are not eligible for a line that asks for a component", () => {
+    const plan = planReservations([{ id: "a", grade: "L4OMA", component: "FINES", bales: 2, componentLabel: "Fines" }], stock);
+    expect(plan.ok).toBe(false);
+    if (plan.ok) return;
+    expect(plan.shortages).toEqual([{ grade: "L4OMA", component: "FINES", componentLabel: "Fines", needed: 2, available: 1 }]);
+    expect(plan.message).toBe("Not enough stock to approve this blend: L4OMA · Fines needs 2, 1 available");
+  });
+
+  it("a line with no component takes any bale of the grade, classified or not", () => {
+    const plan = planReservations([{ id: "a", grade: "L4OMA", bales: 4 }], stock);
+    expect(plan.ok && plan.picks[0]?.baleIds).toEqual(["id-A1", "id-A2", "id-A3", "id-A4"]);
+  });
+
+  it("an any-component line never uses up the bales a component line needs, and no bale serves two lines", () => {
+    // listed first, but the LAMINA line is filled first: the any-line then takes the next oldest
+    const plan = planReservations([{ id: "any", grade: "L4OMA", bales: 2 }, { id: "lam", grade: "L4OMA", component: "LAMINA", bales: 2 }], stock);
+    expect(plan).toEqual({
+      ok: true,
+      picks: [
+        { lineId: "any", grade: "L4OMA", component: null, baleIds: ["id-A3", "id-A4"] },
+        { lineId: "lam", grade: "L4OMA", component: "LAMINA", baleIds: ["id-A1", "id-A2"] },
+      ],
+    });
+    const short = planReservations([{ id: "any", grade: "L4OMA", bales: 3 }, { id: "lam", grade: "L4OMA", component: "LAMINA", bales: 2 }], stock);
+    expect(short.ok).toBe(false); // 4 bales, 5 asked for
+    if (!short.ok) expect(short.shortages).toEqual([{ grade: "L4OMA", needed: 3, available: 2 }]);
+  });
+
+  it("is the same whatever order the stock arrives in", () => {
+    const lines = [{ id: "any", grade: "L4OMA", bales: 1 }, { id: "lam", grade: "L4OMA", component: "LAMINA", bales: 1 }];
+    expect(planReservations(lines, stock)).toEqual(planReservations(lines, [...stock].reverse()));
+  });
+
+  it("baleMatchesLine ignores case and spaces", () => {
+    expect(baleMatchesLine({ grade: "l4oma", component: " lamina " }, { grade: "L4OMA", component: "LAMINA" })).toBe(true);
+    expect(baleMatchesLine({ grade: "L4OMA", component: null }, { grade: "L4OMA", component: "LAMINA" })).toBe(false);
+    expect(baleMatchesLine({ grade: "L4OMA", component: null }, { grade: "L4OMA" })).toBe(true);
+    expect(baleMatchesLine({ grade: "L3OK", component: "LAMINA" }, { grade: "L4OMA", component: "LAMINA" })).toBe(false);
+  });
+
+  it("a swap keeps the line's component", () => {
+    const facts = (component: string | null, replacement: string | null): SwapFacts => ({
+      blendStatus: "APPROVED",
+      reservation: { collected: false, released: false, grade: "L4OMA", component, componentLabel: "Lamina" },
+      replacement: { grade: "L4OMA", component: replacement, inStock: true, onDeck: true, reservedBy: null },
+    });
+    expect(checkSwap(facts("LAMINA", "lamina"))).toEqual({ ok: true });
+    const v = checkSwap(facts("LAMINA", "FINES"));
+    expect(!v.ok && v.code).toBe("COMPONENT_MISMATCH");
+    expect(!v.ok && v.message).toContain("Lamina");
+    expect(checkSwap(facts("LAMINA", null)).ok).toBe(false);
+    expect(checkSwap(facts(null, "FINES"))).toEqual({ ok: true }); // the line takes any component
+  });
+});
+
+describe("eligible bales query", () => {
+  it("needs a grade; the component is optional and upper-cased", () => {
+    expect(eligibleQuerySchema.parse({ grade: " L4OMA ", component: "lamina" })).toEqual({ grade: "L4OMA", component: "LAMINA" });
+    expect(eligibleQuerySchema.parse({ grade: "L4OMA" })).toEqual({ grade: "L4OMA", component: undefined });
+    expect(eligibleQuerySchema.safeParse({ component: "LAMINA" }).success).toBe(false);
   });
 });
 
@@ -278,7 +364,19 @@ describe("the picking instructions", () => {
     expect(s.byGrade).toEqual([{ grade: "l3ok", bales: 2, massKg: "100.9" }, { grade: "L4OMA", bales: 2, massKg: "0.3" }]);
   });
 
+  it("totals each component too, the unclassified last", () => {
+    const withComponent = (barcode: string, component: string | null, massKg: string) => ({ ...row(barcode, "D1", "B1", "L4OMA", massKg), component });
+    const s = pickingSummary([withComponent("A", "Lamina", "10.0"), withComponent("B", null, "5.5"), withComponent("C", "lamina", "0.1"), withComponent("D", "Fines", "2.0")]);
+    expect(s.byComponent).toEqual([{ component: "Fines", bales: 1, massKg: "2.0" }, { component: "Lamina", bales: 2, massKg: "10.1" }, { component: null, bales: 1, massKg: "5.5" }]);
+  });
+
+  it("reserved, collected and outstanding add up, in bales and kilograms", () => {
+    const t = collectionTotals([{ massKg: "0.1", collected: true }, { massKg: "0.2", collected: true }, { massKg: "99.9" }, { massKg: "1.0", collected: false }]);
+    expect(t).toEqual({ reserved: { bales: 4, massKg: "101.2" }, collected: { bales: 2, massKg: "0.3" }, outstanding: { bales: 2, massKg: "100.9" } });
+    expect(collectionTotals([])).toEqual({ reserved: { bales: 0, massKg: "0.0" }, collected: { bales: 0, massKg: "0.0" }, outstanding: { bales: 0, massKg: "0.0" } });
+  });
+
   it("an empty sheet is all zero", () => {
-    expect(pickingSummary([])).toEqual({ bales: 0, massKg: "0.0", decks: 0, byGrade: [] });
+    expect(pickingSummary([])).toEqual({ bales: 0, massKg: "0.0", decks: 0, byGrade: [], byComponent: [] });
   });
 });

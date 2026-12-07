@@ -17,6 +17,7 @@ import {
   ScanBarcode,
   SearchX,
   Settings,
+  Tags,
   Truck,
   UserCog,
   Warehouse,
@@ -41,7 +42,7 @@ export interface BuyerNavGroup {
 
 /** Buyer Portal navigation — mirrors the business workflow, in the client's own words:
  * Flow Disk import → invoice → purchase register → Dispatch To Warehouse (clerk creates and loads the shipment) → In Transit →
- * Dry Stock Management (receive, arrange bales on decks by grade) → reconciliation → inventory & traceability →
+ * Stock Management (receive, arrange bales on decks by grade; "Dry Stock" is the client's word for PROCESSED tobacco, not for this) → reconciliation → inventory & traceability →
  * Dispatch to Factory → Processed Warehouses (cartons). */
 export const BUYER_NAV_GROUPS: BuyerNavGroup[] = [
   {
@@ -61,7 +62,7 @@ export const BUYER_NAV_GROUPS: BuyerNavGroup[] = [
     items: [
       { label: "Dispatch To Warehouse", href: "/buyer/shipments", icon: Truck, permission: "buyer.receiving.view", keywords: "shipment dispatch truck driver load scan arrival" },
       { label: "In Transit", href: "/buyer/shipments/in-transit", icon: Route, permission: "buyer.receiving.view", keywords: "on the road trucks shipments overdue" },
-      { label: "Dry Stock Management", href: "/buyer/receiving", icon: ScanBarcode, permission: "buyer.receiving.view", keywords: "receiving scan receive bales decks pallets grades" },
+      { label: "Stock Management", href: "/buyer/receiving", icon: ScanBarcode, permission: "buyer.receiving.view", keywords: "receiving scan receive bales decks pallets grades" },
       { label: "Receiving Reconciliation", href: "/buyer/reconciliation", icon: ClipboardCheck, permission: "buyer.receiving.view", keywords: "purchase reconcile close report" },
       { label: "Missing Bales", href: "/buyer/reconciliation/missing", icon: SearchX, permission: "buyer.receiving.view", keywords: "lost shortfall investigate approve not received not dispatched in transit" },
     ],
@@ -71,6 +72,7 @@ export const BUYER_NAV_GROUPS: BuyerNavGroup[] = [
     items: [
       { label: "Warehouse Inventory", href: "/buyer/inventory", icon: Boxes, permission: "buyer.warehouse.view", keywords: "stock bales" },
       { label: "Decks & Pallets", href: "/buyer/warehouses/decks", icon: Layers, permission: "buyer.warehouse.view", keywords: "deck pallet grade bay capacity arrange" },
+      { label: "Tobacco Components", href: "/buyer/warehouses/components", icon: Tags, permission: "buyer.warehouse.view", keywords: "component lamina fines short stems long stems mixed stem classification" },
       { label: "Warehouse Movements", href: "/buyer/movements", icon: ArrowLeftRight, permission: "buyer.warehouse.view", keywords: "transfer move ledger" },
       { label: "Bale Traceability", href: "/buyer/traceability", icon: PackageSearch, permission: "buyer.traceability.view", keywords: "timeline history barcode" },
     ],

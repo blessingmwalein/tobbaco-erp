@@ -1,5 +1,5 @@
 import { Inject, Injectable } from "@nestjs/common";
-import { deckAccepts, type DeckInput, type DeckUpdateInput } from "@tobacco/validation";
+import { NO_COMPONENT, deckAccepts, type DeckInput, type DeckUpdateInput } from "@tobacco/validation";
 import { AppError } from "../../common/app-error";
 import type { RequestMeta } from "../../common/decorators";
 import type { BuyerPrincipal } from "../../common/principal";
@@ -84,7 +84,7 @@ export class WarehousesService {
     });
   }
 
-  async inventory(p: BuyerPrincipal, warehouseId: string, q: { status?: string; bayId?: string; rowId?: string; search?: string; from?: string; to?: string }) {
+  async inventory(p: BuyerPrincipal, warehouseId: string, q: { status?: string; bayId?: string; rowId?: string; search?: string; from?: string; to?: string; component?: string }) {
     const to = q.to ? new Date(`${q.to}T23:59:59.999Z`) : undefined;
     return this.prisma.forOrganisation(p.organisationId).bale.findMany({
       where: {
@@ -92,11 +92,13 @@ export class WarehousesService {
         currentBayId: q.bayId,
         currentRowId: q.rowId,
         status: q.status as any,
+        // a component code, or "NONE" for bales not classified yet
+        ...(q.component ? { component: q.component === NO_COMPONENT ? null : q.component.toUpperCase() } : {}),
         receivedAt: q.from || q.to ? { gte: q.from ? new Date(`${q.from}T00:00:00.000Z`) : undefined, lte: to } : undefined,
         OR: q.search ? [{ barcode: { contains: q.search } }, { growerNo: { contains: q.search, mode: "insensitive" } }, { lotNo: { contains: q.search, mode: "insensitive" } }] : undefined,
       },
       orderBy: { barcode: "asc" },
-      select: { id: true, barcode: true, season: true, buyerGrade: true, timbGrade: true, growerNo: true, lotNo: true, massKg: true, usdValue: true, receivedAt: true, status: true, currentBayId: true, currentRowId: true },
+      select: { id: true, barcode: true, season: true, buyerGrade: true, timbGrade: true, component: true, growerNo: true, lotNo: true, massKg: true, usdValue: true, receivedAt: true, status: true, currentBayId: true, currentRowId: true },
     });
   }
 }

@@ -5,6 +5,7 @@ import {
   approveBlendSchema,
   blendQuerySchema,
   cancelBlendSchema,
+  eligibleQuerySchema,
   collectBaleSchema,
   createBlendSchema,
   dispatchBlendSchema,
@@ -19,6 +20,7 @@ import {
   type CollectBaleInput,
   type CreateBlendInput,
   type DispatchBlendInput,
+  type EligibleQuery,
   type RejectBlendInput,
   type SwapBaleInput,
   type UncollectBaleInput,
@@ -45,6 +47,10 @@ export class BlendsController {
   /** Stock a recipe can draw on, by grade. Declared before `:id` so "stock" is never read as an id. */
   @Get("stock") @RequireBuyerPermission("buyer.processing.view")
   stock(@CurrentBuyer() p: BuyerPrincipal) { return this.svc.stockByGrade(p); }
+
+  /** The bales one recipe line (a grade, and a tobacco component when it names one) could draw on, oldest first. */
+  @Get("stock/eligible") @RequireBuyerPermission("buyer.processing.view")
+  eligible(@CurrentBuyer() p: BuyerPrincipal, @Query(new ZodValidationPipe(eligibleQuerySchema)) q: EligibleQuery) { return this.svc.eligible(p, q.grade, q.component); }
 
   @Post() @RequireBuyerPermission("buyer.blend.manage")
   create(@CurrentBuyer() p: BuyerPrincipal, @Body(new ZodValidationPipe(createBlendSchema)) b: CreateBlendInput, @ReqMeta() m: RequestMeta) { return this.svc.create(p, b, m); }

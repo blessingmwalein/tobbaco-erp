@@ -19,7 +19,7 @@ export class ReceivingController {
   @Post("sessions/:id/exceptions/resolve-all") @RequireBuyerPermission("buyer.receiving.scan") resolveAllExceptions(@CurrentBuyer() p: BuyerPrincipal, @Param("id") id: string, @Body(new ZodValidationPipe(receivingExceptionResolveSchema)) b: any, @ReqMeta() m: RequestMeta) { return this.service.resolveAllExceptions(p, id, b.resolution, m); }
   @Post("sessions/:id/exceptions/:exceptionId/resolve") @RequireBuyerPermission("buyer.receiving.scan") resolveException(@CurrentBuyer() p: BuyerPrincipal, @Param("id") id: string, @Param("exceptionId") exceptionId: string, @Body(new ZodValidationPipe(receivingExceptionResolveSchema)) b: any, @ReqMeta() m: RequestMeta) { return this.service.resolveException(p, id, exceptionId, b.resolution, m); }
 
-  // ── Dry Stock: arrange the received bales on decks by grade ───────────
+  // ── Stock Management: arrange the received bales on decks by grade ───────────
   @Get("sessions/:id/arrangement") @RequireBuyerPermission("buyer.receiving.view") arrangement(@CurrentBuyer() p: BuyerPrincipal, @Param("id") id: string) { return this.service.arrangement(p, id); }
   @Post("sessions/:id/arrange") @RequireBuyerPermission("buyer.receiving.scan") arrange(@CurrentBuyer() p: BuyerPrincipal, @Param("id") id: string, @Body(new ZodValidationPipe(arrangeScanSchema)) b: any, @ReqMeta() m: RequestMeta) { return this.service.arrangeScan(p, id, b, m); }
   @Post("sessions/:id/arrange-all") @RequireBuyerPermission("buyer.receiving.scan") arrangeAll(@CurrentBuyer() p: BuyerPrincipal, @Param("id") id: string, @Body(new ZodValidationPipe(arrangeAllSchema)) b: any, @ReqMeta() m: RequestMeta) { return this.service.arrangeAll(p, id, b, m); }

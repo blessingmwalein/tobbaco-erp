@@ -1,5 +1,6 @@
 import type { Type } from "@nestjs/common";
 import { AuditViewModule } from "./audit-view/audit-view.module";
+import { ComponentsModule } from "./components/components.module";
 import { BuyerAdminModule } from "./buyer-admin/buyer-admin.module";
 import { DashboardModule } from "./dashboard/dashboard.module";
 import { ErpModule } from "./erp/erp.module";
@@ -32,6 +33,7 @@ export const FEATURE_MODULES: Type<unknown>[] = [
   ReceivingModule, // Stage 3: receiving sessions, scans, reconciliation
   ReconciliationModule, // Purchase-level reconciliation, close, report, final allocation
   WarehousesModule, // Stage 4: warehouses / bays / rows / inventory
+  ComponentsModule, // Tobacco components (Lamina, Fines, ...) of a bale: configurable list + audited classification
   ShipmentsModule, // Buyer dispatch manifests, arrivals, and incoming shipments
   MovementsModule, // Stage 4: movements ledger + transfers
   ProcessingModule, // Stage 5: processing companies + dispatches

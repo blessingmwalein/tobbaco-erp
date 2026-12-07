@@ -199,9 +199,11 @@ export const inventoryPosition: ReportRunner = async ({ db, filters: f, paging, 
     },
   });
 
+  const componentNames = new Map((await db.tobaccoComponent.findMany({ select: { code: true, name: true } })).map((c) => [c.code, c.name]));
   const rows: ReportRow[] = bales.map((b) => ({
     barcode: b.barcode, // exactly as stored: the 10th character may be a blank
     grade: b.buyerGrade,
+    component: b.component ? (componentNames.get(b.component) ?? b.component) : null,
     grower: b.growerNo,
     lot: b.lotNo,
     massKg: mass(b.massKg),

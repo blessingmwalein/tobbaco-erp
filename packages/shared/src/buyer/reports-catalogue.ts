@@ -477,7 +477,7 @@ export const REPORT_CATALOGUE: ReportDefinition[] = [
     id: "inventory-position",
     area: "inventory",
     title: "Inventory Position",
-    description: "One row per bale: grade, grower, lot, weight, value, status, exact location and how many days it has been in stock.",
+    description: "One row per bale: grade, tobacco component, grower, lot, weight, value, status, exact location and how many days it has been in stock.",
     filters: ["search", "status", "warehouseId", "bayId", "grade", "purchaseId", "dateRange"],
     dateLabel: "Received on",
     statusLabel: "Bale status",
@@ -487,6 +487,7 @@ export const REPORT_CATALOGUE: ReportDefinition[] = [
     columns: [
       col("barcode", "Barcode", "mono", { sortable: true }),
       col("grade", "Grade", "text", { sortable: true }),
+      col("component", "Component", "text"),
       col("grower", "Grower", "text"),
       col("lot", "Lot", "text"),
       col("massKg", "Mass (kg)", "mass", { sortable: true }),

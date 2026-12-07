@@ -13,7 +13,7 @@ import { buyerApi, describeError, useBuyerCan, useBuyerMutation, useBuyerQuery }
 const INVALIDATE: string[][] = [["receiving/arrangement"], ["buyer/decks"], ["receiving/session"], ["receiving/reconciliation"], ["receiving/sessions"], ["purchases"], ["buyer/shipments"], ["reconciliation"], ["reconciliations"]];
 
 /**
- * Dry Stock: arrange the received bales on decks by grade. Scan a bale: the system names the deck its grade belongs on (the one that
+ * Stock Management: arrange the received bales on decks by grade. Scan a bale: the system names the deck its grade belongs on (the one that
  * already holds the grade and has room, else the next empty deck) and records it there. A grade that has filled a deck carries on to the
  * next. "Arrange the rest automatically" does the same for every bale still without a deck. The last bale of a confirmed session
  * completes it.

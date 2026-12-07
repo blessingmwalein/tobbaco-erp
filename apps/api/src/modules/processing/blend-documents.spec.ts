@@ -3,7 +3,7 @@ import { buildExport } from "../../common/export";
 import { dispatchNoteDocument, pickingSheetDocument } from "./blend-documents";
 
 const common = { company: "MOROZ TOBACCO", letterhead: { name: "MOROZ TOBACCO", taxNo: "10012345" }, generatedAt: new Date("2026-12-02T10:00:00Z"), generatedBy: "Sipho Supervisor" };
-const bale = (barcode: string, deckCode: string | null, over: Partial<{ bayCode: string | null; grade: string; massKg: string; palletLabel: string | null }> = {}) => ({ barcode, deckCode, bayCode: "B1", palletLabel: null, grade: "L4OMA", growerNo: "V100", lotNo: "4", massKg: "100.0", ...over });
+const bale = (barcode: string, deckCode: string | null, over: Partial<{ bayCode: string | null; grade: string; massKg: string; palletLabel: string | null; component: string | null; collected: boolean }> = {}) => ({ barcode, deckCode, bayCode: "B1", palletLabel: null, grade: "L4OMA", growerNo: "V100", lotNo: "4", massKg: "100.0", ...over });
 const blend = { reference: "BLD-MZ-2026-0001", name: "December blend", companyName: "Delta Processors", approvedByName: "Sipho Supervisor", approvedAt: new Date("2026-12-01T09:00:00Z"), notes: null };
 
 describe("pickingSheetDocument", () => {
@@ -21,9 +21,27 @@ describe("pickingSheetDocument", () => {
     expect(doc.title).toBe("Picking Instructions");
     expect(doc.filters).toEqual([{ label: "Blend", value: "BLD-MZ-2026-0001 · December blend" }, { label: "For", value: "Delta Processors" }, { label: "Approved by", value: "Sipho Supervisor" }]);
     expect(doc.sections[0]!.totals).toEqual({ seq: 3, massKg: "100.3" });
-    expect(doc.tiles.map((t) => t.label)).toEqual(["Bales to collect", "Mass (kg)", "Decks to visit", "L3OK", "L4OMA"]);
+    expect(doc.tiles.map((t) => t.label)).toEqual(["Reserved", "Collected", "Outstanding", "Decks to visit", "L3OK", "L4OMA"]);
+    expect(doc.tiles.find((t) => t.label === "Reserved")).toMatchObject({ value: "3 bales", detail: "100.3 kg" });
     expect(doc.tiles.find((t) => t.label === "Decks to visit")!.value).toBe("2");
     expect(doc.sections[0]!.rows[2]!.pallet).toBe("P3");
+  });
+
+  it("shows each bale's component, and totals each component when any bale has one", () => {
+    const doc = pickingSheetDocument({ ...common, blend, bales: [bale("A", "D1", { component: "Lamina", massKg: "10.0" }), bale("B", "D1", { component: "Fines", massKg: "5.0" }), bale("C", "D2", { component: null, massKg: "1.0" })] });
+    expect(doc.sections[0]!.columns.map((c) => c.header)).toContain("Component");
+    expect(doc.sections[0]!.rows.map((r) => r.component)).toEqual(["Lamina", "Fines", "Not set"]);
+    expect(doc.tiles.filter((t) => ["Lamina", "Fines", "No component"].includes(t.label)).map((t) => `${t.label}:${t.value}`)).toEqual(["Fines:1 bales", "Lamina:1 bales", "No component:1 bales"]);
+    const plain = pickingSheetDocument({ ...common, blend, bales: [bale("A", "D1")] });
+    expect(plain.tiles.some((t) => t.label === "No component")).toBe(false); // nothing classified: no component tiles
+  });
+
+  it("a reprint shows what is already collected and what is outstanding, in bales and kilograms", () => {
+    const doc = pickingSheetDocument({ ...common, blend, bales: [bale("A", "D1", { collected: true, massKg: "10.0" }), bale("B", "D1", { massKg: "20.0" }), bale("C", "D2", { collected: false, massKg: "5.0" })] });
+    expect(doc.sections[0]!.rows.map((r) => r.tick)).toEqual(["Collected", "[   ]", "[   ]"]);
+    expect(doc.tiles.find((t) => t.label === "Collected")).toMatchObject({ value: "1 bales", detail: "10.0 kg" });
+    expect(doc.tiles.find((t) => t.label === "Outstanding")).toMatchObject({ value: "2 bales", detail: "25.0 kg" });
+    expect(doc.tiles.find((t) => t.label === "Reserved")).toMatchObject({ value: "3 bales", detail: "35.0 kg" });
   });
 
   it("leaves out an approver that is not there and adds the blend notes", () => {

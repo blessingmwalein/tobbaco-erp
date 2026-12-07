@@ -18,3 +18,4 @@ export * from "./shortfall";
 export * from "./decks";
 export * from "./blend";
 export * from "./cartons";
+export * from "./component";

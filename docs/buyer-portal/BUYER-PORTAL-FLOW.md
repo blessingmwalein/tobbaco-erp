@@ -8,8 +8,9 @@ This guide explains the buyer workflow from importing a Flow Disk invoice throug
 |---|---|
 | **Dispatch To Warehouse** | The dispatch clerk creates the shipment, scans bales onto the truck and sends it (section 6). |
 | **In Transit** | Every truck that has left and not yet arrived, with **View more info** (section 6a). |
-| **Dry Stock Management** | Receiving: when a truck arrives the receiving users scan the bales in, then arrange them on decks by grade (sections 7 to 11). |
+| **Stock Management** | Receiving: when a truck arrives the receiving users scan the bales in, then arrange them on decks by grade (sections 7 to 11). *(Renamed from "Dry Stock Management": in the client's tobacco words, **Dry Stock is processed tobacco**, the cartons that come back from the factory, not the bales received from the floor.)* |
 | **Decks & Pallets** | The warehouse floor: bays, and the decks in them with their capacity, grade and pallet label (section 11). |
+| **Tobacco Components** | The list of components a bale can be classified as: Lamina, Fines, Short Stems, Long Stems, Mixed Stem to begin with, and the company's to change (section 12c). |
 | **Receiving Reconciliation** | Per sale: what was bought, dispatched and received (sections 9 and 10). |
 | **Missing Bales** | Bales that cannot be found, with the supervisor's investigation and approval (section 10a). |
 | **Dispatch to Factory** | Blends: a recipe by grade, approved by a supervisor, picked from a location-sorted sheet and sent to the processing factory (section 12a). |
@@ -207,7 +208,7 @@ Invalid scans create visible exceptions, including:
 
 A bale cannot be scanned twice.
 
-**Scanned a wrong bale by mistake?** Each wrong or rejected scan stays open as an exception, and an open exception stops the session from being confirmed ("Resolve all receiving exceptions before confirmation"). Once you have scanned the right bales, the exceptions appear on the **Dry Stock Management** page under the scanner (and in the reconciliation drawer): press **Close** on one, or **Close all N exceptions**, and give a short note (it starts as "Scanned by mistake; the correct bales were scanned afterwards."). The note, your name and the time are kept in the audit history. **Confirm session** then works, as long as every dispatched bale has been received. Closing an exception does not receive anything: a bale of the shipment that was never scanned still blocks the confirmation.
+**Scanned a wrong bale by mistake?** Each wrong or rejected scan stays open as an exception, and an open exception stops the session from being confirmed ("Resolve all receiving exceptions before confirmation"). Once you have scanned the right bales, the exceptions appear on the **Stock Management** page under the scanner (and in the reconciliation drawer): press **Close** on one, or **Close all N exceptions**, and give a short note (it starts as "Scanned by mistake; the correct bales were scanned afterwards."). The note, your name and the time are kept in the audit history. **Confirm session** then works, as long as every dispatched bale has been received. Closing an exception does not receive anything: a bale of the shipment that was never scanned still blocks the confirmation.
 
 ## 9. Open reconciliation
 
@@ -273,7 +274,7 @@ Under **Receiving Reports**: **Sales Reconciliation** (per sale: bought, dispatc
 
 Every report exports as **PDF**, **Excel** or **CSV**. The PDF and Excel open with the company **letterhead**: logo, name, address, contact, tax number, then the title, the filters and who generated it and when. The CSV carries the same lines above the table; add `plain=1` to the export address for the bare table a program can read. Set the address, tax number and logo under **Company Profile**.
 
-## 11. Arrange the bales on decks (Dry Stock)
+## 11. Arrange the bales on decks (Stock Management)
 
 A **deck** is a place in the warehouse that holds **one grade at a time** and a number of bales (its **capacity**). The pallet at the bottom of a deck is a **label** (for example `P3`): bales are not tracked per pallet. Decks are set up under **Decks & Pallets** (`/buyer/warehouses/decks`) by a warehouse manager: choose the warehouse, add a **bay**, then add **decks** with a code, a capacity (empty: no limit), optionally a **grade set aside** for the deck (empty: it takes the grade of the first bale put on it) and a pallet label. The board shows every deck with a gauge of how full it is; a deck that holds bales cannot be switched off, and a deck cannot be set aside for a grade other than the one on it.
 
@@ -308,6 +309,7 @@ Filter by:
 - Warehouse
 - Bay
 - Row
+- Tobacco component (a component, or *Not set*)
 - Received date range
 - Search text
 
@@ -315,6 +317,7 @@ The table shows:
 
 - Barcode
 - Grade
+- Component
 - Grower
 - Lot
 - Mass
@@ -322,16 +325,16 @@ The table shows:
 - Received date
 - Status
 
-Clicking a bale opens its detail drawer.
+Clicking a bale opens its detail drawer. A Warehouse Manager, Supervisor or Administrator can also tick bales and press **Set component** (section 12c).
 
 ## 12a. Dispatch to Factory: blend, approve, pick, scan, send
 
 A **blend** is what the processing factory is to receive: a **recipe by grade** (how many bales of each grade). It goes through these steps, each by the person whose role allows it:
 
-1. **Prepare** (Operations Officer, Warehouse Manager or Supervisor). Under **Dispatch to Factory** choose *New blend*: a name, the **factory** (add it first under *Processing Companies*) and the recipe. The grades offered are the ones in stock with how many bales are available; asking for more than is available is flagged. Save it as a **draft**, or **send it for approval**.
-2. **Approve** (Warehouse Supervisor, Warehouse Manager or Administrator). Approving **reserves the oldest bales** of each grade (the earliest received, ties broken by barcode). It is **all or nothing**: if any grade is short, nothing is reserved and the message names every short grade ("L4OMA needs 40, 32 available"). The person who prepared the blend does not approve it too, unless nobody else could (recorded as self-approved). The supervisor can **send it back** with a note, which returns it to a draft. A reserved bale cannot be moved or sent any other way until its blend is sent or cancelled.
-3. **Swap** (supervisor). A reserved bale that cannot be found is **swapped** for the next oldest bale of the same grade (not one already collected).
-4. **Print Picking Instructions** (staff who collect). A **location-sorted PDF** with the company letterhead: every reserved bale with its deck, bay, pallet label, barcode, grade, grower / lot and mass, in the order a person walks the warehouse (bay, then deck, then barcode), with a box to tick. Printing starts the picking.
+1. **Prepare** (Operations Officer, Warehouse Manager or Supervisor). Under **Dispatch to Factory** choose *New blend*: a name, the **factory** (add it first under *Processing Companies*) and the recipe. A recipe line is a **grade** and, if wanted, a **tobacco component** (*Any component* when left alone), with the number of bales. Each line shows how many bales it can be filled from (that grade and component, in stock on a deck, held by no other blend) and **Show eligible bales** lists them, oldest first. Asking for more than is available is flagged. The same grade can be asked for again in another component. Save it as a **draft**, or **send it for approval**.
+2. **Approve** (Warehouse Supervisor, Warehouse Manager or Administrator). Approving **reserves the oldest bales** of each grade (the earliest received, ties broken by barcode). It is **all or nothing**: if any grade is short, nothing is reserved and the message names every short line ("L4OMA · Lamina needs 40, 32 available"). A line that names a component takes only bales of that grade **and** component (a bale not classified yet does not count for it); a line with no component takes any bale of the grade, but only from what the component lines leave over. The person who prepared the blend does not approve it too, unless nobody else could (recorded as self-approved). The supervisor can **send it back** with a note, which returns it to a draft. A reserved bale cannot be moved or sent any other way until its blend is sent or cancelled.
+3. **Swap** (supervisor). A reserved bale that cannot be found is **swapped** for the next oldest bale of the same grade, and of the same component when the line asks for one (not one already collected).
+4. **Print Picking Instructions** (staff who collect). A **location-sorted PDF** with the company letterhead: every reserved bale with its deck, bay, pallet label, barcode, grade, **component**, grower / lot, mass and **collection status**, in the order a person walks the warehouse (bay, then deck, then barcode), with a box to tick. The top of the sheet totals what is **reserved, collected and still outstanding** (bales and kg). It is built from the reservations as they are when it is printed, so **a reprint shows what has already been collected**. Printing starts the picking.
 5. **Scan to confirm collection** (staff). They take the sheet in, find each bale and scan its ticket barcode at the barcode station. A bale that is not reserved for this blend, is reserved for another blend (named), was already collected, or whose barcode is wrong is refused with the reason. A collection can be undone until the blend is sent. When the last bale is scanned the blend is **collected**.
 6. **Dispatch to factory.** The collected bales leave the warehouse in one dispatch (through the stock ledger), the reservations are released, and the blend is **sent**. A **dispatch note** (PDF with the letterhead and a place for the factory to sign) is available from the blend and from **Dispatch History**.
 
@@ -341,13 +344,24 @@ A blend can be **cancelled** with a reason until it is sent; its reserved bales 
 
 The factory returns the blend as **cartons**, each of a processed grade. The steps, by the Warehouse Manager, the Operations Officer or an Administrator (the roles with *receive returns*; the Supervisor, Finance and Viewer can read but not receive, and see a note saying so instead of the buttons). The buttons are on the dispatch (*Receive processed tobacco*), on the **Dispatch History** list (a *Receive processed tobacco* button on each dispatch not yet closed), on the sent blend under **Dispatch to Factory**, and on **Processed Tobacco Received**:
 
-1. **Set up a processed warehouse** (once, Warehouse Manager). Under **Decks & Pallets** use *Add warehouse*, choose the *processed* kind, then add its bays and decks (capacity, grade set aside, pallet label) exactly as for dry stock.
+1. **Set up a processed warehouse** (once, Warehouse Manager). Under **Decks & Pallets** use *Add warehouse*, choose the *processed* kind, then add its bays and decks (capacity, grade set aside, pallet label) exactly as for the stock warehouses.
 2. **Receive processed tobacco.** From the dispatch page (*Receive processed tobacco*) or **Processed Tobacco Received**: choose the dispatch and the processed warehouse, then enter the **number of cartons and the total kg for each processed grade** the factory delivered. A grade can appear once, each carton must be at least 0.1 kg, and a closed dispatch takes nothing more. The system gives **every carton its own barcode** (`C`, an eight-digit number and a Code 39 check character); the kg of a grade are spread over its cartons in tenths so they add up exactly (100.0 kg over 3 cartons is 33.4, 33.3, 33.3).
 3. **Print the labels.** *Print carton labels* produces an A4 sheet of 21 Code 39 labels (3 × 7) for the receipt; the print is recorded. Stick one label on each carton.
-4. **Scan each carton onto a deck.** On the receipt, scan a carton's label: the system picks the deck by the **same rules as the dry stock**: a deck holds one grade, a full deck overflows to the next deck, a new grade takes an empty deck (or the deck set aside for it). The scanner refuses, with the reason, a barcode that is wrong, belongs to no carton of the company, belongs to another receipt (named), or is already on a deck. *Put the rest on decks automatically* places every carton still waiting in one go. A receipt with no carton on a deck yet can be **cancelled** with a reason.
+4. **Scan each carton onto a deck.** On the receipt, scan a carton's label: the system picks the deck by the **same rules as Stock Management** (bales): a deck holds one grade, a full deck overflows to the next deck, a new grade takes an empty deck (or the deck set aside for it). The scanner refuses, with the reason, a barcode that is wrong, belongs to no carton of the company, belongs to another receipt (named), or is already on a deck. *Put the rest on decks automatically* places every carton still waiting in one go. A receipt with no carton on a deck yet can be **cancelled** with a reason.
 5. **Receipt complete.** When the last carton is on a deck the receipt is **confirmed** by itself; the first carton stored moves the dispatch to *partly returned*. The factory may return the blend in several receipts.
 6. **Reconcile the mass.** The dispatch page and **Processing Reconciliation** show **kg sent** (the bales) against **kg back** (the cartons), the **loss** in kg and per cent, the yield, and the cartons not yet on a deck. When everything that is coming has come back and every carton is on a deck, **Close dispatch** with a written explanation (including any loss): the bales sent are then accounted for by the cartons, and no more can be received against it.
 7. **See the stock.** **Processed Warehouses** shows, for a processed warehouse, the cartons in stock by grade, the decks with their fill, and every carton with its barcode, deck and receipt. The two **Processing Reports** list the same figures, with filters, and export as PDF, CSV or Excel with the letterhead.
+
+## 12c. Tobacco components: classify the bales
+
+A bale keeps its **buyer grade** and **TIMB grade** and carries one more classification, its **tobacco component**: *Lamina, Fines, Short Stems, Long Stems* or *Mixed Stem*. Nothing is assumed about how a component is processed or in what proportion it is blended: it is a label that the blend recipe and the stock figures use.
+
+- **The list is the company's to configure.** Under **Tobacco Components** (Inventory) a Warehouse Manager or Administrator can add a component, rename it or switch it off. Each shows how many bales carry it. A component's code never changes, so renaming it never touches the bales or blends that use it. A component that is switched off cannot be given to more bales, but those that have it keep it. A new company starts with the five defaults.
+- **When the bale is received** (Stock Management, section 8): choose the component above the scanner and every bale you scan is recorded with it, until you change the choice. *Leave as it is* records nothing. A bale that already has a component keeps it.
+- **Afterwards** (Warehouse Inventory, section 12): tick bales and choose **Set component** (up to 500 at a time) to set, change or clear it. This needs the permission *Set or change the tobacco component*, held by the Warehouse Manager, the Warehouse Supervisor and the Administrator. A bale that a blend is holding for a different component is left as it is, with the reason; the others change.
+- **Every change is recorded** in the audit trail (*bale.component.changed*): who, when, the old and the new value, and the reason or the receiving session.
+- **Blends** use it (section 12a): a recipe line can ask for a grade in a component; approval, the eligible-bales list, the swap and the picking sheet all respect it.
+- It also shows in the Inventory Position report and the bale's detail drawer.
 
 ## 13. View bale traceability
 

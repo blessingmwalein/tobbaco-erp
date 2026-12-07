@@ -1,5 +1,5 @@
 import type { ReportColumnDto, ReportRow } from "@tobacco/shared";
-import { pickingSummary, sortForPicking, type PickingBale } from "@tobacco/validation";
+import { collectionTotals, pickingSummary, sortForPicking, type PickingBale } from "@tobacco/validation";
 import type { ExportDocument, Letterhead } from "../../common/export";
 
 interface Common {
@@ -13,30 +13,34 @@ const col = (key: string, header: string, format: ReportColumnDto["format"], ext
 
 /**
  * The picking instructions: every reserved bale in the order a person walks the warehouse (bay, then deck, then barcode), with a box to
- * tick as each is found. Staff take the sheet in, locate each bale, then scan it at the barcode station to confirm collection.
+ * tick as each is found. Staff take the sheet in, locate each bale, then scan it at the barcode station to confirm collection. It is built from
+ * the reservations as they are when it is printed, so a reprint shows which bales are already collected and which are outstanding.
  */
 export function pickingSheetDocument(input: Common & { blend: { reference: string; name: string; companyName: string; approvedByName: string | null; approvedAt: Date | null; notes: string | null }; bales: PickingBale[] }): ExportDocument {
   const sorted = sortForPicking(input.bales);
   const summary = pickingSummary(sorted);
+  const totals = collectionTotals(sorted);
   const columns: ReportColumnDto[] = [
-    col("tick", "Found", "mono", { width: 0.6 }),
+    col("tick", "Status", "mono", { width: 0.9 }),
     col("seq", "#", "int", { width: 0.5 }),
     col("deck", "Deck", "text", { width: 0.9 }),
     col("bay", "Bay", "text", { width: 0.7 }),
     col("pallet", "Pallet", "text", { width: 0.8 }),
     col("barcode", "Barcode", "mono", { width: 1.4 }),
     col("grade", "Grade", "text", { width: 1 }),
+    col("component", "Component", "text", { width: 1 }),
     col("growerLot", "Grower / lot", "text", { width: 1.3 }),
     col("massKg", "Mass (kg)", "mass"),
   ];
   const rows: ReportRow[] = sorted.map((b, i) => ({
-    tick: "[   ]",
+    tick: b.collected ? "Collected" : "[   ]",
     seq: i + 1,
     deck: b.deckCode ?? "no deck",
     bay: b.bayCode ?? "—",
     pallet: b.palletLabel ?? "—",
     barcode: b.barcode,
     grade: b.grade,
+    component: b.component ?? "Not set",
     growerLot: [b.growerNo, b.lotNo].filter(Boolean).join(" / ") || "—",
     massKg: b.massKg,
   }));
@@ -53,14 +57,16 @@ export function pickingSheetDocument(input: Common & { blend: { reference: strin
       ...(input.blend.approvedByName ? [{ label: "Approved by", value: input.blend.approvedByName }] : []),
     ],
     tiles: [
-      { label: "Bales to collect", value: String(summary.bales) },
-      { label: "Mass (kg)", value: summary.massKg },
+      { label: "Reserved", value: `${totals.reserved.bales} bales`, detail: `${totals.reserved.massKg} kg` },
+      { label: "Collected", value: `${totals.collected.bales} bales`, detail: `${totals.collected.massKg} kg` },
+      { label: "Outstanding", value: `${totals.outstanding.bales} bales`, detail: `${totals.outstanding.massKg} kg` },
       { label: "Decks to visit", value: String(summary.decks) },
       ...summary.byGrade.map((g) => ({ label: g.grade, value: `${g.bales} bales`, detail: `${g.massKg} kg` })),
+      ...(summary.byComponent.some((c) => c.component) ? summary.byComponent.map((c) => ({ label: c.component ?? "No component", value: `${c.bales} bales`, detail: `${c.massKg} kg` })) : []),
     ],
     sections: [{ sheetName: "Picking Instructions", columns, rows, totals: { seq: summary.bales, massKg: summary.massKg } }],
     notes: [
-      "Walk the warehouse in this order. Find each bale at its deck, tick the box, then scan its ticket barcode at the barcode station to confirm collection.",
+      "Walk the warehouse in this order. Find each bale at its deck, tick the box, then scan its ticket barcode at the barcode station to confirm collection. A bale marked Collected has already been scanned.",
       "A bale that is not on its deck, or whose barcode the station refuses, is reported to the supervisor: do not take another bale in its place. The supervisor swaps it.",
       ...(input.blend.notes ? [`Blend notes: ${input.blend.notes}`] : []),
     ],

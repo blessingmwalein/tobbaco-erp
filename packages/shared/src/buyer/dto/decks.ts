@@ -1,5 +1,5 @@
 /**
- * Dry Stock decks: wire shapes shared by the API and the buyer web app. A deck is a warehouse row in the client's words; it holds ONE grade
+ * Stock Management decks: wire shapes shared by the API and the buyer web app. A deck is a warehouse row in the client's words; it holds ONE grade
  * at a time and a number of bales (its capacity); the pallet at its bottom is a label. Received bales are arranged on decks by grade.
  */
 export interface DeckDto {

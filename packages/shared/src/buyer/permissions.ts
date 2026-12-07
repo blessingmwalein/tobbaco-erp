@@ -44,6 +44,7 @@ export const BUYER_PERMISSION_GROUPS = [
       ["buyer.warehouse.view", "View warehouses, bays, rows and inventory"],
       ["buyer.warehouse.manage", "Create and edit warehouses, bays and rows"],
       ["buyer.warehouse.move", "Move and transfer bales between locations"],
+      ["buyer.component.assign", "Set or change the tobacco component of bales (Lamina, Fines, ...); every change is recorded"],
     ],
   },
   {

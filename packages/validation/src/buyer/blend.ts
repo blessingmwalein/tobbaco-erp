@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { BLEND_STATUSES, type BlendStatus } from "@tobacco/shared";
 import { gradeKey, compareDecks } from "./deck-arrange";
+import { componentKey, gradeWithComponent } from "./component";
 import { isoDateSchema, pageQuerySchema, uuidSchema } from "./common";
 import type { Verdict } from "./shortfall";
 
@@ -14,14 +15,19 @@ import type { Verdict } from "./shortfall";
 // ── request bodies ──────────────────────────────────────────────
 export const blendLineSchema = z.object({
   grade: z.string({ error: "Choose a grade" }).trim().min(1, "Choose a grade").max(40),
+  /** Optional tobacco component (its code): the line then draws only on bales of that grade AND component; left out = any component. */
+  component: z.string().trim().max(30).nullish().transform((v) => (v ? v.toUpperCase() : undefined)),
   bales: z.number({ error: "Enter how many bales" }).int("Bales must be a whole number").min(1, "At least 1 bale").max(100_000),
 });
+
+/** A recipe line is one grade + component (no component = any). */
+const lineKey = (l: { grade: string; component?: string | null }) => `${gradeKey(l.grade)}|${componentKey(l.component)}`;
 
 const recipeLines = z
   .array(blendLineSchema)
   .min(1, "Add at least one grade")
   .max(60)
-  .refine((lines) => new Set(lines.map((l) => gradeKey(l.grade))).size === lines.length, "Each grade can appear once: add the bales to one line");
+  .refine((lines) => new Set(lines.map(lineKey)).size === lines.length, "Each grade can appear once per component: add the bales to one line");
 
 export const createBlendSchema = z.object({
   name: z.string().trim().min(1, "Name the blend").max(120),
@@ -54,6 +60,12 @@ export const uncollectBaleSchema = z.object({ baleId: uuidSchema });
 export type UncollectBaleInput = z.output<typeof uncollectBaleSchema>;
 export const dispatchBlendSchema = z.object({ dispatchDate: isoDateSchema.optional(), notes: optionalNote });
 export type DispatchBlendInput = z.output<typeof dispatchBlendSchema>;
+/** Which bales could a recipe line draw on: a grade, and optionally a tobacco component (its code). */
+export const eligibleQuerySchema = z.object({
+  grade: z.string({ error: "Choose a grade" }).trim().min(1, "Choose a grade").max(40),
+  component: z.string().trim().max(30).optional().transform((v) => (v ? v.toUpperCase() : undefined)),
+});
+export type EligibleQuery = z.output<typeof eligibleQuerySchema>;
 export const blendQuerySchema = pageQuerySchema.extend({ status: z.enum(BLEND_STATUSES).optional() });
 export type BlendQuery = z.output<typeof blendQuerySchema>;
 
@@ -100,6 +112,8 @@ export interface StockCandidate {
   id: string;
   barcode: string;
   grade: string;
+  /** The bale's tobacco component (its code); null/absent = not classified yet. */
+  component?: string | null;
   /** When the bale entered the warehouse; null (unknown) counts as the newest. */
   receivedAt: Date | null;
 }
@@ -115,50 +129,87 @@ export function oldestFirst<T extends Pick<StockCandidate, "barcode" | "received
 
 export interface Shortage {
   grade: string;
+  /** The component the line asked for (its code), when it asked for one. */
+  component?: string | null;
+  /** What to call that component in the message (its name); falls back to the code. */
+  componentLabel?: string | null;
   needed: number;
   available: number;
 }
 
-export type ReservationPlan = { ok: true; picks: Array<{ lineId: string; grade: string; baleIds: string[] }> } | { ok: false; shortages: Shortage[]; message: string };
+export type ReservationPlan = { ok: true; picks: Array<{ lineId: string; grade: string; component: string | null; baleIds: string[] }> } | { ok: false; shortages: Shortage[]; message: string };
 
 export const shortageMessage = (shortages: readonly Shortage[]): string =>
-  `Not enough stock to approve this blend: ${shortages.map((s) => `${s.grade} needs ${s.needed}, ${s.available === 0 ? "none" : s.available} available`).join("; ")}`;
+  `Not enough stock to approve this blend: ${shortages
+    .map((s) => `${gradeWithComponent(s.grade, s.component ? (s.componentLabel ?? s.component) : null)} needs ${s.needed}, ${s.available === 0 ? "none" : s.available} available`)
+    .join("; ")}`;
+
+export interface PlanLine {
+  id: string;
+  grade: string;
+  /** The component the line asks for (its code); null/absent = any component, including bales not classified yet. */
+  component?: string | null;
+  componentLabel?: string | null;
+  bales: number;
+}
+
+/** May a bale of this component serve a line? A line with no component takes any bale; one with a component takes only that component. */
+export const baleMatchesLine = (bale: Pick<StockCandidate, "grade" | "component">, line: Pick<PlanLine, "grade" | "component">): boolean =>
+  gradeKey(bale.grade) === gradeKey(line.grade) && (!componentKey(line.component) || componentKey(bale.component) === componentKey(line.component));
 
 /**
- * Which bales a blend reserves: for each line, the oldest `bales` available bales of its grade. All or nothing: when any grade is short
- * nothing is planned and every shortage is named at once. `available` must already exclude bales reserved by another blend.
+ * Which bales a blend reserves: for each line, the oldest `bales` available bales of its grade (and of its component, when it asks for
+ * one). All or nothing: when any line is short nothing is planned and every shortage is named at once. `available` must already exclude
+ * bales reserved by another blend. A bale serves one line only: lines that ask for a component are filled first, so a line that takes any
+ * component never uses up the bales a component line needs.
  */
-export function planReservations(lines: ReadonlyArray<{ id: string; grade: string; bales: number }>, available: readonly StockCandidate[]): ReservationPlan {
+export function planReservations(lines: readonly PlanLine[], available: readonly StockCandidate[]): ReservationPlan {
   const byGrade = new Map<string, StockCandidate[]>();
   for (const c of available) {
     const key = gradeKey(c.grade);
     (byGrade.get(key) ?? byGrade.set(key, []).get(key)!).push(c);
   }
-  const shortages: Shortage[] = [];
-  const picks: Array<{ lineId: string; grade: string; baleIds: string[] }> = [];
-  for (const line of lines) {
-    const pool = oldestFirst(byGrade.get(gradeKey(line.grade)) ?? []);
-    if (pool.length < line.bales) shortages.push({ grade: line.grade, needed: line.bales, available: pool.length });
-    else picks.push({ lineId: line.id, grade: line.grade, baleIds: pool.slice(0, line.bales).map((c) => c.id) });
+  const taken = new Set<string>();
+  const shortages: Array<Shortage & { index: number }> = [];
+  const picks: Array<{ index: number; lineId: string; grade: string; component: string | null; baleIds: string[] }> = [];
+  const order = lines.map((line, index) => ({ line, index })).sort((a, b) => Number(Boolean(componentKey(b.line.component))) - Number(Boolean(componentKey(a.line.component))) || a.index - b.index);
+  for (const { line, index } of order) {
+    const component = componentKey(line.component) || null;
+    const pool = oldestFirst((byGrade.get(gradeKey(line.grade)) ?? []).filter((c) => !taken.has(c.id) && baleMatchesLine(c, line)));
+    if (pool.length < line.bales) {
+      shortages.push({ index, grade: line.grade, ...(component ? { component, componentLabel: line.componentLabel ?? null } : {}), needed: line.bales, available: pool.length });
+    } else {
+      const baleIds = pool.slice(0, line.bales).map((c) => c.id);
+      for (const id of baleIds) taken.add(id);
+      picks.push({ index, lineId: line.id, grade: line.grade, component, baleIds });
+    }
   }
-  return shortages.length ? { ok: false, shortages, message: shortageMessage(shortages) } : { ok: true, picks };
+  if (shortages.length) {
+    const named = shortages.sort((a, b) => a.index - b.index).map(({ index: _i, ...s }) => s);
+    return { ok: false, shortages: named, message: shortageMessage(named) };
+  }
+  return { ok: true, picks: picks.sort((a, b) => a.index - b.index).map(({ index: _i, ...p }) => p) };
 }
 
 export interface SwapFacts {
   blendStatus: BlendStatus;
   /** The reservation being replaced. */
-  reservation: { collected: boolean; released: boolean; grade: string };
+  reservation: { collected: boolean; released: boolean; grade: string; /** The component the blend line asks for (null/absent = any). */ component?: string | null; componentLabel?: string | null };
   /** The bale that takes its place. */
-  replacement: { grade: string; inStock: boolean; onDeck: boolean; reservedBy: string | null };
+  replacement: { grade: string; component?: string | null; inStock: boolean; onDeck: boolean; reservedBy: string | null };
 }
 
-/** May this reserved bale be swapped for that one? Same grade, in stock on a deck, not held by another blend; the old one not yet collected. */
+/** May this reserved bale be swapped for that one? Same grade (and the line's component, when it asks for one), in stock on a deck, not held by another blend; the old one not yet collected. */
 export function checkSwap(f: SwapFacts): Verdict {
   const open = checkBlendTransition("swap", f.blendStatus);
   if (!open.ok) return open;
   if (f.reservation.released) return { ok: false, code: "RESERVATION_RELEASED", message: "That bale is no longer reserved for this blend" };
   if (f.reservation.collected) return { ok: false, code: "ALREADY_COLLECTED", message: "That bale has been collected: take its collection back first" };
   if (gradeKey(f.replacement.grade) !== gradeKey(f.reservation.grade)) return { ok: false, code: "GRADE_MISMATCH", message: `The replacement is grade ${f.replacement.grade}, not ${f.reservation.grade}` };
+  const needs = componentKey(f.reservation.component);
+  if (needs && componentKey(f.replacement.component) !== needs) {
+    return { ok: false, code: "COMPONENT_MISMATCH", message: `The replacement is not ${f.reservation.componentLabel ?? f.reservation.component}: this line needs that component` };
+  }
   if (!f.replacement.inStock) return { ok: false, code: "BALE_NOT_IN_STOCK", message: "The replacement bale is not in stock" };
   if (!f.replacement.onDeck) return { ok: false, code: "BALE_NOT_ON_DECK", message: "The replacement bale is not on a deck yet, so it cannot be found for picking" };
   if (f.replacement.reservedBy) return { ok: false, code: "BALE_RESERVED", message: `The replacement bale is reserved for ${f.replacement.reservedBy}` };
@@ -217,6 +268,10 @@ export function checkCanDispatch(f: { status: BlendStatus; progress: CollectionP
 export interface PickingBale {
   barcode: string;
   grade: string;
+  /** The bale's tobacco component, as people name it; null when not classified. */
+  component?: string | null;
+  /** Already scanned as collected (a reprint of the sheet shows it). */
+  collected?: boolean;
   growerNo: string | null;
   lotNo: string | null;
   massKg: string;
@@ -238,18 +293,34 @@ export function sortForPicking<T extends Pick<PickingBale, "barcode" | "deckCode
   });
 }
 
+export interface CollectionTotals {
+  reserved: { bales: number; massKg: string };
+  collected: { bales: number; massKg: string };
+  outstanding: { bales: number; massKg: string };
+}
+
+/** Reserved, collected and still outstanding: bales and kilograms (summed in tenths, so it never drifts). Reserved = collected + outstanding. */
+export function collectionTotals(bales: ReadonlyArray<Pick<PickingBale, "massKg" | "collected">>): CollectionTotals {
+  const tenths = (m: string) => Math.round(Number(m) * 10);
+  const sum = (rows: ReadonlyArray<Pick<PickingBale, "massKg">>) => ({ bales: rows.length, massKg: (rows.reduce((n, b) => n + tenths(b.massKg), 0) / 10).toFixed(1) });
+  return { reserved: sum(bales), collected: sum(bales.filter((b) => b.collected)), outstanding: sum(bales.filter((b) => !b.collected)) };
+}
+
 export interface PickingSummary {
   bales: number;
   /** Total mass in kg, to one decimal. */
   massKg: string;
   decks: number;
   byGrade: Array<{ grade: string; bales: number; massKg: string }>;
+  /** Totals per tobacco component; bales not classified are one group with component null. */
+  byComponent: Array<{ component: string | null; bales: number; massKg: string }>;
 }
 
 /** Totals for the top of the sheet. Mass is summed in tenths of a kilogram so it never drifts. */
-export function pickingSummary(bales: readonly Pick<PickingBale, "grade" | "massKg" | "deckCode" | "bayCode">[]): PickingSummary {
+export function pickingSummary(bales: readonly Pick<PickingBale, "grade" | "massKg" | "deckCode" | "bayCode" | "component">[]): PickingSummary {
   const tenths = (m: string) => Math.round(Number(m) * 10);
   const grades = new Map<string, { grade: string; bales: number; tenths: number }>();
+  const components = new Map<string, { component: string | null; bales: number; tenths: number }>();
   let total = 0;
   for (const b of bales) {
     total += tenths(b.massKg);
@@ -257,11 +328,19 @@ export function pickingSummary(bales: readonly Pick<PickingBale, "grade" | "mass
     g.bales += 1;
     g.tenths += tenths(b.massKg);
     grades.set(gradeKey(b.grade), g);
+    const ck = componentKey(b.component);
+    const c = components.get(ck) ?? { component: ck ? (b.component ?? null) : null, bales: 0, tenths: 0 };
+    c.bales += 1;
+    c.tenths += tenths(b.massKg);
+    components.set(ck, c);
   }
   return {
     bales: bales.length,
     massKg: (total / 10).toFixed(1),
     decks: new Set(bales.filter((b) => b.deckCode).map((b) => `${b.bayCode ?? ""}/${b.deckCode}`)).size,
     byGrade: [...grades.values()].sort((a, b) => gradeKey(a.grade).localeCompare(gradeKey(b.grade))).map((g) => ({ grade: g.grade, bales: g.bales, massKg: (g.tenths / 10).toFixed(1) })),
+    byComponent: [...components.entries()]
+      .sort(([a], [b]) => (a === "" ? 1 : b === "" ? -1 : a.localeCompare(b))) // classified ones A-Z, the unclassified last
+      .map(([, c]) => ({ component: c.component, bales: c.bales, massKg: (c.tenths / 10).toFixed(1) })),
   };
 }

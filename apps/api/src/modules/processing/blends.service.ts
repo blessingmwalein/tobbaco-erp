@@ -9,6 +9,7 @@ import {
   type BlendListItemDto,
   type BlendReservationDto,
   type BlendStatus,
+  type EligibleBalesDto,
   type StockByGradeDto,
 } from "@tobacco/shared";
 import {
@@ -16,8 +17,10 @@ import {
   checkBlendTransition,
   checkCanDispatch,
   checkCollectScan,
+  checkComponentChoice,
   checkSwap,
   collectionProgress,
+  componentKey,
   gradeKey,
   oldestFirst,
   planReservations,
@@ -45,6 +48,7 @@ import { formatReference, nextSequence } from "../../common/reference";
 import { PrismaService, type TenantTx } from "../../database/prisma.service";
 import { LetterheadService } from "../../storage/letterhead.service";
 import { AuditService } from "../audit/audit.service";
+import { loadComponents } from "../components/components.service";
 import { LedgerService } from "../ledger/ledger.service";
 import { dispatchNoteDocument, pickingSheetDocument } from "./blend-documents";
 import { ProcessingService } from "./processing.service";
@@ -87,26 +91,71 @@ export class BlendsService {
     return new Map(users.map((u) => [u.id, u.name]));
   }
 
-  /** Bales a blend can draw on: in stock, in a warehouse, held by no blend. */
-  private availableWhere(grades?: string[]): Prisma.BaleWhereInput {
+  /**
+   * Bales a blend can draw on: in stock, in a warehouse, held by no blend. With lines: only bales of one of those grades, and of the line's
+   * tobacco component when the line asks for one (a line with no component takes any bale of its grade).
+   */
+  private availableWhere(lines?: Array<{ grade: string; component?: string | null }>): Prisma.BaleWhereInput {
     return {
       status: "IN_STOCK",
       currentWarehouseId: { not: null },
       blendReservations: { none: ACTIVE },
-      ...(grades ? { OR: grades.map((g) => ({ buyerGrade: { equals: g, mode: "insensitive" as const } })) } : {}),
+      ...(lines ? { OR: lines.map((l) => ({ buyerGrade: { equals: l.grade, mode: "insensitive" as const }, ...(componentKey(l.component) ? { component: componentKey(l.component) } : {}) })) } : {}),
     };
   }
 
-  async stockByGrade(actor: BuyerPrincipal): Promise<StockByGradeDto[]> {
-    const grouped = await this.prisma.forOrganisation(actor.organisationId).bale.groupBy({ by: ["buyerGrade"], where: this.availableWhere(), _count: { _all: true } });
-    const merged = new Map<string, StockByGradeDto>();
-    for (const g of grouped) {
-      const key = gradeKey(g.buyerGrade);
-      const have = merged.get(key);
-      if (have) have.available += g._count._all;
-      else merged.set(key, { grade: g.buyerGrade, available: g._count._all });
+  /** `{ CODE → name }` of the company's components, to show a component by its name. */
+  private async componentLabels(tx: TenantTx): Promise<Map<string, string>> {
+    const rows = await tx.tobaccoComponent.findMany({ select: { code: true, name: true } });
+    return new Map(rows.map((r) => [componentKey(r.code), r.name]));
+  }
+
+  /** Every line's component must be one the company has, switched on (a blend can only ask for a component that exists). */
+  private async requireComponents(tx: TenantTx, organisationId: string, lines: ReadonlyArray<{ component?: string | null }>) {
+    if (!lines.some((l) => l.component)) return;
+    const components = await loadComponents(tx, organisationId);
+    for (const l of lines) {
+      const choice = checkComponentChoice(l.component, components);
+      if (!choice.ok) throw AppError.unprocessable(choice.code, choice.message);
     }
-    return [...merged.values()].sort((a, b) => gradeKey(a.grade).localeCompare(gradeKey(b.grade)));
+  }
+
+  /** Stock by grade AND tobacco component (null component = not classified yet): what each recipe line can be filled from. */
+  async stockByGrade(actor: BuyerPrincipal): Promise<StockByGradeDto[]> {
+    return this.prisma.tenantTransaction(actor.organisationId, async (tx) => {
+      const grouped = await tx.bale.groupBy({ by: ["buyerGrade", "component"], where: this.availableWhere(), _count: { _all: true } });
+      const labels = await this.componentLabels(tx);
+      const merged = new Map<string, StockByGradeDto>();
+      for (const g of grouped) {
+        const key = `${gradeKey(g.buyerGrade)}|${componentKey(g.component)}`;
+        const have = merged.get(key);
+        if (have) have.available += g._count._all;
+        else merged.set(key, { grade: g.buyerGrade, component: g.component ? componentKey(g.component) : null, componentName: g.component ? (labels.get(componentKey(g.component)) ?? g.component) : null, available: g._count._all });
+      }
+      return [...merged.values()].sort((a, b) => gradeKey(a.grade).localeCompare(gradeKey(b.grade)) || (a.component ?? "~").localeCompare(b.component ?? "~"));
+    });
+  }
+
+  /** The bales a recipe line could draw on (its grade, and its component when it names one), oldest first: how many, and the first few. */
+  async eligible(actor: BuyerPrincipal, grade: string, component: string | undefined): Promise<EligibleBalesDto> {
+    return this.prisma.tenantTransaction(actor.organisationId, async (tx) => {
+      const where = this.availableWhere([{ grade, component }]);
+      const [total, rows] = await Promise.all([
+        tx.bale.count({ where }),
+        tx.bale.findMany({ where, orderBy: [{ receivedAt: { sort: "asc", nulls: "last" } }, { barcode: "asc" }], take: 20, select: { id: true, barcode: true, buyerGrade: true, timbGrade: true, component: true, massKg: true, receivedAt: true, currentRowId: true } }),
+      ]);
+      const labels = await this.componentLabels(tx);
+      const rowIds = [...new Set(rows.map((r) => r.currentRowId).filter((i): i is string => Boolean(i)))];
+      const decks = rowIds.length ? await tx.warehouseRow.findMany({ where: { id: { in: rowIds } }, select: { id: true, code: true, bay: { select: { code: true } } } }) : [];
+      const deckById = new Map(decks.map((d) => [d.id, d]));
+      return {
+        total,
+        bales: rows.map((r) => {
+          const deck = r.currentRowId ? deckById.get(r.currentRowId) : undefined;
+          return { id: r.id, barcode: r.barcode, grade: r.buyerGrade, timbGrade: r.timbGrade, componentName: r.component ? (labels.get(componentKey(r.component)) ?? r.component) : null, massKg: r.massKg.toString(), receivedAt: iso(r.receivedAt), deckCode: deck?.code ?? null, bayCode: deck?.bay.code ?? null };
+        }),
+      };
+    });
   }
 
   async list(actor: BuyerPrincipal, q: BlendQuery) {
@@ -146,7 +195,8 @@ export class BlendsService {
 
   /** Active reservations with the bale and where it is, in picking order. */
   private async reservationsOf(tx: TenantTx, blendId: string): Promise<BlendReservationDto[]> {
-    const held = await tx.blendReservation.findMany({ where: { blendId, ...ACTIVE }, include: { bale: { select: { id: true, barcode: true, buyerGrade: true, growerNo: true, lotNo: true, massKg: true, currentRowId: true } } } });
+    const held = await tx.blendReservation.findMany({ where: { blendId, ...ACTIVE }, include: { bale: { select: { id: true, barcode: true, buyerGrade: true, component: true, growerNo: true, lotNo: true, massKg: true, currentRowId: true } } } });
+    const labels = await this.componentLabels(tx);
     const rowIds = [...new Set(held.map((r) => r.bale.currentRowId).filter((i): i is string => Boolean(i)))];
     const decks = rowIds.length ? await tx.warehouseRow.findMany({ where: { id: { in: rowIds } }, select: { id: true, code: true, palletLabel: true, bay: { select: { code: true } } } }) : [];
     const deckById = new Map(decks.map((d) => [d.id, d]));
@@ -159,6 +209,7 @@ export class BlendsService {
         baleId: r.baleId,
         barcode: r.bale.barcode,
         grade: r.bale.buyerGrade,
+        componentName: r.bale.component ? (labels.get(componentKey(r.bale.component)) ?? r.bale.component) : null,
         growerNo: r.bale.growerNo,
         lotNo: r.bale.lotNo,
         massKg: r.bale.massKg.toString(),
@@ -177,9 +228,10 @@ export class BlendsService {
     const b = await this.load(tx, id);
     const reservations = await this.reservationsOf(tx, id);
     const names = await this.names(tx, [b.createdById, b.approvedById]);
+    const labels = await this.componentLabels(tx);
     const lines: BlendLineDto[] = b.lines.map((l) => {
       const mine = reservations.filter((r) => r.lineId === l.id);
-      return { id: l.id, grade: l.grade, bales: l.bales, reserved: mine.length, collected: mine.filter((r) => r.collected).length };
+      return { id: l.id, grade: l.grade, component: l.component, componentName: l.component ? (labels.get(componentKey(l.component)) ?? l.component) : null, bales: l.bales, reserved: mine.length, collected: mine.filter((r) => r.collected).length };
     });
     return {
       id: b.id,
@@ -238,12 +290,13 @@ export class BlendsService {
   async create(actor: BuyerPrincipal, input: CreateBlendInput, meta: RequestMeta): Promise<BlendDto> {
     return this.prisma.tenantTransaction(actor.organisationId, async (tx) => {
       await this.requireCompany(tx, input.processingCompanyId);
+      await this.requireComponents(tx, actor.organisationId, input.lines);
       const year = new Date().getUTCFullYear();
       const n = await nextSequence(tx, actor.organisationId, `BLD-${year}`);
       const org = await tx.buyerOrganisation.findUniqueOrThrow({ where: { id: actor.organisationId } });
       const reference = formatReference("BLD", org.code, year, n);
       const blend = await tx.blend.create({ data: { buyerOrganisationId: actor.organisationId, reference, name: input.name, processingCompanyId: input.processingCompanyId, notes: input.notes ?? null, createdById: actor.id } });
-      await tx.blendLine.createMany({ data: input.lines.map((l, i) => ({ buyerOrganisationId: actor.organisationId, blendId: blend.id, grade: l.grade, bales: l.bales, position: i })) });
+      await tx.blendLine.createMany({ data: input.lines.map((l, i) => ({ buyerOrganisationId: actor.organisationId, blendId: blend.id, grade: l.grade, component: l.component ?? null, bales: l.bales, position: i })) });
       await this.record(tx, actor, "buyer.blend.created", blend, undefined, { name: input.name, lines: input.lines }, meta);
       return this.view(tx, blend.id);
     }, TX);
@@ -253,12 +306,13 @@ export class BlendsService {
     return this.prisma.tenantTransaction(actor.organisationId, async (tx) => {
       const b = await this.guard(tx, id, "edit");
       if (input.processingCompanyId) await this.requireCompany(tx, input.processingCompanyId);
+      if (input.lines) await this.requireComponents(tx, actor.organisationId, input.lines);
       await this.claim(tx, id, ["DRAFT"], { ...(input.name !== undefined ? { name: input.name } : {}), ...(input.processingCompanyId ? { processingCompanyId: input.processingCompanyId } : {}), ...(input.notes !== undefined ? { notes: input.notes ?? null } : {}) });
       if (input.lines) {
         await tx.blendLine.deleteMany({ where: { blendId: id } });
-        await tx.blendLine.createMany({ data: input.lines.map((l, i) => ({ buyerOrganisationId: actor.organisationId, blendId: id, grade: l.grade, bales: l.bales, position: i })) });
+        await tx.blendLine.createMany({ data: input.lines.map((l, i) => ({ buyerOrganisationId: actor.organisationId, blendId: id, grade: l.grade, component: l.component ?? null, bales: l.bales, position: i })) });
       }
-      await this.record(tx, actor, "buyer.blend.updated", b, { name: b.name, lines: b.lines.map((l) => ({ grade: l.grade, bales: l.bales })) }, { name: input.name, lines: input.lines }, meta);
+      await this.record(tx, actor, "buyer.blend.updated", b, { name: b.name, lines: b.lines.map((l) => ({ grade: l.grade, component: l.component, bales: l.bales })) }, { name: input.name, lines: input.lines }, meta);
       return this.view(tx, id);
     }, TX);
   }
@@ -306,9 +360,10 @@ export class BlendsService {
       if (!approval.ok) throw refuse(approval);
       await this.claim(tx, id, ["PENDING_APPROVAL"], { status: "APPROVED", approvedById: actor.id, approvedAt: new Date(), approvalNote: input.note ?? null, selfApproved: approval.selfApproved, sentBackNote: null });
 
-      const candidates = await tx.bale.findMany({ where: this.availableWhere(b.lines.map((l) => l.grade)), select: { id: true, barcode: true, buyerGrade: true, receivedAt: true } });
-      const stock: StockCandidate[] = candidates.map((c) => ({ id: c.id, barcode: c.barcode, grade: c.buyerGrade, receivedAt: c.receivedAt }));
-      const plan = planReservations(b.lines.map((l) => ({ id: l.id, grade: l.grade, bales: l.bales })), stock);
+      const candidates = await tx.bale.findMany({ where: this.availableWhere(b.lines.map((l) => ({ grade: l.grade, component: l.component }))), select: { id: true, barcode: true, buyerGrade: true, component: true, receivedAt: true } });
+      const stock: StockCandidate[] = candidates.map((c) => ({ id: c.id, barcode: c.barcode, grade: c.buyerGrade, component: c.component, receivedAt: c.receivedAt }));
+      const labels = await this.componentLabels(tx);
+      const plan = planReservations(b.lines.map((l) => ({ id: l.id, grade: l.grade, component: l.component, componentLabel: l.component ? (labels.get(componentKey(l.component)) ?? l.component) : null, bales: l.bales })), stock);
       if (!plan.ok) throw AppError.conflict("INSUFFICIENT_STOCK", plan.message); // rolls the approval back too: nothing is reserved
 
       try {
@@ -329,24 +384,27 @@ export class BlendsService {
   async swap(actor: BuyerPrincipal, id: string, input: SwapBaleInput, meta: RequestMeta): Promise<BlendDto> {
     return this.prisma.tenantTransaction(actor.organisationId, async (tx) => {
       const b = await this.guard(tx, id, "swap");
-      const current = await tx.blendReservation.findFirst({ where: { blendId: id, baleId: input.baleId, ...ACTIVE }, include: { bale: { select: { id: true, barcode: true, buyerGrade: true } } } });
+      const current = await tx.blendReservation.findFirst({ where: { blendId: id, baleId: input.baleId, ...ACTIVE }, include: { bale: { select: { id: true, barcode: true, buyerGrade: true } }, line: { select: { component: true } } } });
       if (!current) throw AppError.notFound("Reserved bale");
       const grade = current.bale.buyerGrade;
+      const lineComponent = current.line.component; // the line's component: the replacement must have it too
+      const labels = await this.componentLabels(tx);
+      const lineComponentLabel = lineComponent ? (labels.get(componentKey(lineComponent)) ?? lineComponent) : null;
 
-      let replacement: { id: string; barcode: string; buyerGrade: string; status: string; currentWarehouseId: string | null; receivedAt: Date | null } | null = null;
+      let replacement: { id: string; barcode: string; buyerGrade: string; component: string | null; status: string; currentWarehouseId: string | null; receivedAt: Date | null } | null = null;
       if (input.toBaleId) {
-        replacement = await tx.bale.findUnique({ where: { id: input.toBaleId }, select: { id: true, barcode: true, buyerGrade: true, status: true, currentWarehouseId: true, receivedAt: true } });
+        replacement = await tx.bale.findUnique({ where: { id: input.toBaleId }, select: { id: true, barcode: true, buyerGrade: true, component: true, status: true, currentWarehouseId: true, receivedAt: true } });
         if (!replacement) throw AppError.notFound("Replacement bale");
       } else {
-        const pool = await tx.bale.findMany({ where: this.availableWhere([grade]), select: { id: true, barcode: true, buyerGrade: true, status: true, currentWarehouseId: true, receivedAt: true } });
+        const pool = await tx.bale.findMany({ where: this.availableWhere([{ grade, component: lineComponent }]), select: { id: true, barcode: true, buyerGrade: true, component: true, status: true, currentWarehouseId: true, receivedAt: true } });
         replacement = oldestFirst(pool.map((p) => ({ ...p, barcode: p.barcode, receivedAt: p.receivedAt })))[0] ?? null;
-        if (!replacement) throw AppError.conflict("NO_REPLACEMENT", `There is no other bale of grade ${grade} in stock to swap in`);
+        if (!replacement) throw AppError.conflict("NO_REPLACEMENT", `There is no other bale of grade ${lineComponentLabel ? `${grade} · ${lineComponentLabel}` : grade} in stock to swap in`);
       }
       const held = await this.ledger.reservationOf(tx, replacement.id);
       const verdict = checkSwap({
         blendStatus: b.status as BlendStatus,
-        reservation: { collected: current.collectedAt !== null, released: current.releasedAt !== null, grade },
-        replacement: { grade: replacement.buyerGrade, inStock: replacement.status === "IN_STOCK", onDeck: replacement.currentWarehouseId !== null, reservedBy: held?.reference ?? null },
+        reservation: { collected: current.collectedAt !== null, released: current.releasedAt !== null, grade, component: lineComponent, componentLabel: lineComponentLabel },
+        replacement: { grade: replacement.buyerGrade, component: replacement.component, inStock: replacement.status === "IN_STOCK", onDeck: replacement.currentWarehouseId !== null, reservedBy: held?.reference ?? null },
       });
       if (!verdict.ok) throw refuse(verdict);
 
@@ -381,7 +439,8 @@ export class BlendsService {
         generatedAt: new Date(),
         generatedBy: actor.name,
         blend: { reference: b.reference, name: b.name, companyName: b.company.name, approvedByName: b.approvedById ? (names.get(b.approvedById) ?? null) : null, approvedAt: b.approvedAt, notes: b.notes },
-        bales: reservations.map((r) => ({ barcode: r.barcode, grade: r.grade, growerNo: r.growerNo, lotNo: r.lotNo, massKg: r.massKg, deckCode: r.deckCode, bayCode: r.bayCode, palletLabel: r.palletLabel })),
+        // the sheet is built from the reservations as they are NOW, so a reprint shows what is already collected and what is still outstanding
+        bales: reservations.map((r) => ({ barcode: r.barcode, grade: r.grade, component: r.componentName, collected: r.collected, growerNo: r.growerNo, lotNo: r.lotNo, massKg: r.massKg, deckCode: r.deckCode, bayCode: r.bayCode, palletLabel: r.palletLabel })),
       });
       return buildExport(doc, "pdf", `picking-instructions_${b.reference}`);
     }, TX);
@@ -411,7 +470,8 @@ export class BlendsService {
       await tx.blend.updateMany({ where: { id, status: { in: ["APPROVED", "PICKING"] } }, data: { status, ...(progress.complete ? { collectedAt: new Date() } : {}) } });
       await this.record(tx, actor, "buyer.blend.bale_collected", b, undefined, { barcode: bale!.barcode, collected: progress.collected, total: progress.total }, meta);
       const deck = bale!.currentRowId ? await tx.warehouseRow.findUnique({ where: { id: bale!.currentRowId }, select: { code: true, bay: { select: { code: true } } } }) : null;
-      return { bale: { barcode: bale!.barcode, grade: bale!.buyerGrade, deckCode: deck?.code ?? null, bayCode: deck?.bay.code ?? null }, progress, status };
+      const labels = await this.componentLabels(tx);
+      return { bale: { barcode: bale!.barcode, grade: bale!.buyerGrade, componentName: bale!.component ? (labels.get(componentKey(bale!.component)) ?? bale!.component) : null, deckCode: deck?.code ?? null, bayCode: deck?.bay.code ?? null }, progress, status };
     }, TX);
   }
 

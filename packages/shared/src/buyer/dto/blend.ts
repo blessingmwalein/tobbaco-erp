@@ -18,6 +18,9 @@ export const BLEND_STATUS_LABELS: Record<BlendStatus, string> = {
 export interface BlendLineDto {
   id: string;
   grade: string;
+  /** The tobacco component the line asks for (its code and name); null = any component. */
+  component: string | null;
+  componentName: string | null;
   /** Bales the recipe asks for. */
   bales: number;
   /** Bales reserved for it (0 until approved) and how many of them are collected. */
@@ -31,6 +34,8 @@ export interface BlendReservationDto {
   baleId: string;
   barcode: string;
   grade: string;
+  /** The bale's tobacco component (name); null when not classified. */
+  componentName: string | null;
   growerNo: string | null;
   lotNo: string | null;
   massKg: string;
@@ -84,13 +89,34 @@ export interface BlendDto extends BlendListItemDto {
 }
 
 export interface BlendCollectResultDto {
-  bale: { barcode: string; grade: string; deckCode: string | null; bayCode: string | null };
+  bale: { barcode: string; grade: string; componentName: string | null; deckCode: string | null; bayCode: string | null };
   progress: BlendProgressDto;
   status: BlendStatus;
 }
 
-/** Stock a blend can draw on: bales on a deck that no blend holds, by grade. */
+/** Stock a blend can draw on: bales on a deck that no blend holds, by grade and tobacco component (component null = not classified yet). */
 export interface StockByGradeDto {
   grade: string;
+  component: string | null;
+  componentName: string | null;
   available: number;
+}
+
+/** A bale a blend line could draw on, for the "eligible bales" preview (oldest first). */
+export interface EligibleBaleDto {
+  id: string;
+  barcode: string;
+  grade: string;
+  timbGrade: string | null;
+  componentName: string | null;
+  massKg: string;
+  receivedAt: string | null;
+  deckCode: string | null;
+  bayCode: string | null;
+}
+
+export interface EligibleBalesDto {
+  /** Every eligible bale, and the first few (oldest) of them. */
+  total: number;
+  bales: EligibleBaleDto[];
 }

@@ -4,11 +4,11 @@ import { API, bearer, boot, describeDb, loginBuyer, type Harness } from "./helpe
 import { makeBale, makePurchase } from "./fixtures";
 
 /**
- * Dry Stock decks: setup, arranging received bales by grade (a grade stays together, then overflows to the next deck), the deck rules on
+ * Stock Management decks: setup, arranging received bales by grade (a grade stays together, then overflows to the next deck), the deck rules on
  * manual moves, two people filling the last place at once, tenant isolation, completing a confirmed session, and the older finalise.
  * Real Postgres. Written with the feature; run in the end-to-end pass.
  */
-describeDb("Dry Stock decks", () => {
+describeDb("Stock Management decks", () => {
   let h: Harness;
   let mz: string;
   let clerk: string, manager: string, viewer: string, ktAdmin: string;

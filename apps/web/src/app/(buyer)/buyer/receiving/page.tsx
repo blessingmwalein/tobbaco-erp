@@ -18,6 +18,8 @@ import {
 import { RequireBuyerPermission } from "@/components/buyer/require-buyer-session";
 import { buyerApi, describeError, useBuyerCan, useBuyerMutation, useBuyerQuery } from "@/lib/api";
 import { BuyerQueryState } from "@/components/buyer/buyer-resource";
+import { componentNameOf } from "@/components/buyer/components/component-options";
+import { ComponentSelect, useTobaccoComponents } from "@/components/buyer/components/tobacco-components";
 import { openExceptionsOf } from "@/components/buyer/receiving/exceptions";
 import { ReceivingExceptionsPanel, useReceivingExceptions } from "@/components/buyer/receiving/exceptions-panel";
 import { PageIntro } from "../_components/buyer-data";
@@ -40,7 +42,7 @@ type Session = {
 };
 
 type ScannedBale = {
-  barcode: string; buyerGrade: string; timbGrade: string | null;
+  barcode: string; buyerGrade: string; timbGrade: string | null; component?: string | null;
   growerNo: string; lotNo: string; massKg: string; uscPerKg: string; usdValue: string; status: string;
 };
 
@@ -63,6 +65,8 @@ export default function ReceivingPage() {
   const [barcode, setBarcode]     = useState("");
   const [scanError, setScanError] = useState<string | null>(null);
   const [lastScan, setLastScan]   = useState<ScannedBale | null>(null);
+  // the tobacco component recorded on each bale scanned in: stays chosen between scans ("" = leave the bale as it is)
+  const [component, setComponent] = useState("");
 
   // ── New session dialog ──────────────────────────────────────────────────
   const [newOpen, setNewOpen]           = useState(false);
@@ -78,6 +82,7 @@ export default function ReceivingPage() {
   const shipmentsQ = useBuyerQuery<Shipment[]>("/buyer/shipments", { status: "ARRIVED" }, { key: ["receiving-shipments"] });
   const sessionsQ  = useBuyerQuery<Session[]>("/receiving/sessions", undefined,            { key: ["receiving/sessions"] });
   const exceptionsQ = useReceivingExceptions(active?.id);
+  const components = useTobaccoComponents();
   const openExceptions = openExceptionsOf(active ? exceptionsQ.data : undefined);
 
   const openSessions = useMemo(
@@ -91,8 +96,8 @@ export default function ReceivingPage() {
     { invalidate: [["receiving/sessions"], ["receiving-shipments"], ["purchases"]], toastError: false },
   );
   const scan = useBuyerMutation(
-    (body: { id: string; barcode: string }) => buyerApi.post(`/receiving/sessions/${body.id}/scans`, { barcode: body.barcode }),
-    { invalidate: [["receiving/sessions"], ["receiving/exceptions"]], toastError: false },
+    (body: { id: string; barcode: string; component: string }) => buyerApi.post(`/receiving/sessions/${body.id}/scans`, { barcode: body.barcode, ...(body.component ? { component: body.component } : {}) }),
+    { invalidate: [["receiving/sessions"], ["receiving/exceptions"], ["inventory"], ["components"], ["buyer/blend-stock"]], toastError: false },
   );
   const confirmSession = useBuyerMutation(
     (id: string) => buyerApi.post(`/receiving/sessions/${id}/confirm`),
@@ -120,7 +125,7 @@ export default function ReceivingPage() {
     if (!active || !raw.trim()) { if (!raw.trim()) setScanError("Scan or enter a barcode."); return; }
     setScanError(null);
     try {
-      const result = await scan.mutateAsync({ id: active.id, barcode: raw }) as { scan: { result: string }; bale: ScannedBale | null };
+      const result = await scan.mutateAsync({ id: active.id, barcode: raw, component }) as { scan: { result: string }; bale: ScannedBale | null };
       if (result.scan.result !== "RECEIVED" || !result.bale) {
         throw new Error(scanResultMessage(result.scan.result));
       }
@@ -226,7 +231,7 @@ export default function ReceivingPage() {
   return (
     <RequireBuyerPermission permission="buyer.receiving.view">
       <PageIntro
-        title="Dry Stock Management"
+        title="Stock Management"
         description="When a truck arrives, start a receiving session and scan the bales in. Then arrange them on decks by grade: open the session under Receiving Reconciliation and choose Arrange on decks."
         actions={
           <div className="flex flex-wrap gap-2">
@@ -258,6 +263,13 @@ export default function ReceivingPage() {
             </div>
           </CardHeader>
           <CardContent className="space-y-4">
+
+            {/* The tobacco component recorded on every bale scanned until it is changed */}
+            <div className="max-w-sm" data-testid="receiving-component">
+              <Field label="Tobacco component" hint="Recorded on each bale you scan, next to its buyer and TIMB grade, until you change it.">
+                <ComponentSelect value={component} onChange={setComponent} components={components.data} label="Tobacco component for scanned bales" noneLabel="Leave as it is" />
+              </Field>
+            </div>
 
             {/* Scan input */}
             <div className="flex gap-2">
@@ -296,6 +308,7 @@ export default function ReceivingPage() {
                     { label: "Barcode",     value: lastScan.barcode },
                     { label: "Buyer grade", value: lastScan.buyerGrade },
                     { label: "TIMB grade",  value: lastScan.timbGrade ?? "—" },
+                    { label: "Component",   value: componentNameOf(components.data, lastScan.component) ?? "Not set" },
                     { label: "Grower / lot", value: `${lastScan.growerNo} / ${lastScan.lotNo}` },
                     { label: "Mass (kg)",   value: lastScan.massKg },
                     { label: "USc / kg",    value: lastScan.uscPerKg },

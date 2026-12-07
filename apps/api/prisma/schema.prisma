@@ -1662,6 +1662,9 @@ model Bale {
   season              Int
   buyerGrade          String
   timbGrade           String?
+  /// The tobacco component (the `code` of a TobaccoComponent: LAMINA, FINES, ...), set when the bale is received or registered in the
+  /// warehouse and editable by authorised users (audited). Null = not classified yet. Independent of the buyer and TIMB grades.
+  component           String?    @db.VarChar(30)
   growerNo            String
   lotNo               String
   massKg              Decimal    @db.Decimal(10, 1)
@@ -1696,9 +1699,30 @@ model Bale {
   @@index([buyerOrganisationId, status])
   @@index([buyerOrganisationId, growerNo])
   @@index([buyerOrganisationId, buyerGrade])
+  @@index([buyerOrganisationId, component])
   @@index([buyerOrganisationId, purchaseId])
   @@index([currentWarehouseId, currentBayId, currentRowId])
   @@map("bales")
+}
+
+/// The tobacco components a company classifies bales by (Lamina, Fines, Short Stems, Long Stems, Mixed Stem by default). CONFIGURABLE: the
+/// company adds, renames, orders or switches components off; no processing rule is attached to any of them. A bale stores the `code`
+/// (immutable once created) so a rename never touches the bales. Defaults are created for a company on first use (and by the migration).
+model TobaccoComponent {
+  id                  String   @id @default(uuid()) @db.Uuid
+  buyerOrganisationId String   @db.Uuid
+  /// Stable machine code, upper case: LAMINA, FINES, SHORT_STEMS, LONG_STEMS, MIXED_STEM.
+  code                String   @db.VarChar(30)
+  /// What people see.
+  name                String   @db.VarChar(60)
+  sortOrder           Int      @default(0)
+  /// Inactive components cannot be assigned to more bales or used in new blend lines; existing ones keep their value.
+  active              Boolean  @default(true)
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  @@unique([buyerOrganisationId, code])
+  @@map("tobacco_components")
 }
 
 // ── Receiving ─────────────────────────────────────────────────────────────────
@@ -2140,14 +2164,19 @@ model BlendLine {
   blendId             String @db.Uuid
   /// The buyer grade, as written on the bales.
   grade               String
-  /// How many bales of the grade the blend needs.
+  /// Optional tobacco component (a TobaccoComponent code): when set the line draws only on bales of that grade AND component; null = any
+  /// component (including bales not classified yet).
+  component           String? @db.VarChar(30)
+  /// How many bales of the grade (and component) the blend needs.
   bales               Int
   position            Int    @default(0)
 
   blend        Blend              @relation(fields: [blendId], references: [id], onDelete: Cascade)
   reservations BlendReservation[]
 
-  @@unique([blendId, grade])
+  // One line per grade + component: the unique index is an expression index (lower(grade), COALESCE(component, '')) created in the
+  // migration `buyer_tobacco_component`, so it is not declared here.
+  @@index([blendId])
   @@map("blend_lines")
 }
 

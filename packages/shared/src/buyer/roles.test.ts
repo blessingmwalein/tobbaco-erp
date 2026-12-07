@@ -21,6 +21,11 @@ describe("buyer roles (brief §2)", () => {
     for (const role of ["DISPATCH_CLERK", "FINANCE_OFFICER", "VIEWER"] as const) for (const p of ["buyer.blend.manage", "buyer.blend.approve", "buyer.blend.collect"] as const) expect(can(role, p), `${role} ${p}`).toBe(false);
   });
 
+  it("tobacco components: the Warehouse Manager, the Supervisor and the Administrator set or correct a bale's component; nobody else", () => {
+    expect(buyerRoleIdsWith("buyer.component.assign").sort()).toEqual(["BUYER_ADMINISTRATOR", "WAREHOUSE_MANAGER", "WAREHOUSE_SUPERVISOR"]);
+    expect(buyerRoleIdsWith("buyer.warehouse.manage").sort()).toEqual(["BUYER_ADMINISTRATOR", "WAREHOUSE_MANAGER"]); // the list of components is configured with the warehouse set-up
+  });
+
   it("only the Supervisor, the Warehouse Manager and the Administrator can approve a missing-bale outcome", () => {
     const approvers = BUYER_ROLES.filter((r) => r.permissions.includes("buyer.shortfall.approve")).map((r) => r.id).sort();
     expect(approvers).toEqual(["BUYER_ADMINISTRATOR", "WAREHOUSE_MANAGER", "WAREHOUSE_SUPERVISOR"]);

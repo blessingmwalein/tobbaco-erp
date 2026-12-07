@@ -2,7 +2,7 @@ import { z } from "zod";
 import { uuidSchema } from "./common";
 
 /**
- * Dry Stock decks — the PURE rules (no I/O). Received bales are arranged on DECKS by grade: a deck holds one grade at a time and a
+ * Stock Management decks — the PURE rules (no I/O). Received bales are arranged on DECKS by grade: a deck holds one grade at a time and a
  * number of bales (its capacity); when it is full the next bales of that grade go on the next deck. The pallet at the bottom of a deck is
  * a label only. The arranger loads the decks, asks these functions, and applies the answer under a row lock.
  */
