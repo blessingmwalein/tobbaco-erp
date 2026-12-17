@@ -22,12 +22,9 @@ import { DEDUCTION_SOURCES, DEDUCTION_SOURCE_LABEL, formatUsd, longDate } from "
 import { RequirePermission } from "@/components/page-guard";
 import { SaleDeductionsCard } from "@/components/finance/sale-deductions-card";
 import { PermissionButton } from "@/lib/permissions";
-import { useAction, useDb, useDbQuery } from "@/mock/hooks";
-import {
-  runStopOrderProcessing,
-  selectProcessingChecklist,
-  type StopOrderProcessingResult,
-} from "@/mock/domain/stop-orders";
+import { useRunStopOrderProcessing } from "@/erp/hooks/deductions";
+import { useDb, useDbQuery } from "@/mock/hooks";
+import { selectProcessingChecklist, type StopOrderProcessingResult } from "@/mock/domain/stop-orders";
 
 export default function StopOrderProcessingPage() {
   return (
@@ -58,7 +55,7 @@ function Inner() {
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<StopOrderProcessingResult | null>(null);
   const { data: check, isLoading } = useDbQuery(["finance", "processing-checklist", spId], (db) => selectProcessingChecklist(db, spId));
-  const { run, isPending } = useAction(runStopOrderProcessing, { silent: true });
+  const { run, isPending } = useRunStopOrderProcessing({ silent: true });
 
   const doRun = async () => {
     setError(null);

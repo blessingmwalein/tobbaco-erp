@@ -22,6 +22,7 @@ const LABELS: Record<string, string> = {
   batches: "Price batches",
   sales: "Sales & balancing",
   approvals: "Approvals",
+  "flow-disk": "Flow Disk",
   finance: "Finance",
   "stop-order-processing": "Stop order processing",
   "stop-orders": "Stop orders",

@@ -20,9 +20,10 @@ import {
 import { RequirePermission } from "@/components/page-guard";
 import { ScanPanel, TallyCard, WorkspaceHeader } from "@/components/floor/workspace";
 import { PermissionButton } from "@/lib/permissions";
-import { useAction, useDb } from "@/mock/hooks";
+import { useDb } from "@/mock/hooks";
 import { useSetFloorScanning } from "@/erp/hooks/setup";
-import { scanTicket, selectScanScreen, type ScanTicketResult } from "@/mock/domain/floor-summary";
+import { selectScanScreen, type ScanTicketResult } from "@/mock/domain/floor-summary";
+import { useScanTicket } from "@/erp/hooks/floor-summary";
 
 /** Floor Summary workspace (Manual 05): choose selling point → sale room → scan tickets with the row. */
 export function FloorSummaryWorkspace() {
@@ -107,7 +108,7 @@ function ScanScreen({
   const [last, setLast] = useState<ScanTicketResult | null>(null);
   const [confirmToggle, setConfirmToggle] = useState(false);
   const scannerWrap = useRef<HTMLDivElement>(null);
-  const scan = useAction(scanTicket, { latency: 30, silent: true });
+  const scan = useScanTicket({ latency: 30, silent: true });
   const toggle = useSetFloorScanning( { success: (_, i) => (i.enabled ? "Floor summary scanning turned on" : "Floor summary scanning turned off") });
 
   const onScan = useCallback(

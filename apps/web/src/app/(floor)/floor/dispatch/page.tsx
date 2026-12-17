@@ -8,11 +8,10 @@ import { RequirePermission } from "@/components/page-guard";
 import { StatusBadge } from "@/components/domain/status-badge";
 import { InitiateDispatchCard } from "@/components/dispatch/initiate-form";
 import { WorkspaceHeader } from "@/components/floor/workspace";
-import { useDbQuery } from "@/mock/hooks";
-import { selectDispatchHub } from "@/mock/domain/dispatch";
+import { useDispatchHub } from "@/erp/hooks/dispatch-reads";
 
 export default function FloorDispatchPage() {
-  const { data: hub, isLoading } = useDbQuery(["dispatch", "hub"], selectDispatchHub, { latency: 0 });
+  const { data: hub, isLoading } = useDispatchHub();
 
   return (
     <RequirePermission permission="dispatch.view">

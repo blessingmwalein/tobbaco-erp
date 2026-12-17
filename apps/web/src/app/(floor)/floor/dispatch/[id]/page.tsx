@@ -32,15 +32,9 @@ import { DispatchSimulateChips } from "@/components/dispatch/simulate-chips";
 import { BigNumberCard } from "@/components/dispatch/totals";
 import { WorkspaceHeader, useScanFeed } from "@/components/floor/workspace";
 import { PermissionButton } from "@/lib/permissions";
-import { useAction, useDbQuery } from "@/mock/hooks";
-import {
-  PRODUCT_LABEL,
-  finishLoading,
-  removeDispatchBale,
-  scanDispatchBale,
-  selectDispatchCandidates,
-  selectDispatchDetail,
-} from "@/mock/domain/dispatch";
+import { useFinishLoading, useRemoveDispatchBale, useScanDispatchBale } from "@/erp/hooks/dispatch";
+import { useDbQuery } from "@/mock/hooks";
+import { PRODUCT_LABEL, selectDispatchCandidates, selectDispatchDetail } from "@/mock/domain/dispatch";
 
 export default function DispatchWorkspacePage() {
   const { id } = useParams<{ id: string }>();
@@ -53,9 +47,9 @@ export default function DispatchWorkspacePage() {
     { latency: 0 },
   );
 
-  const { run: scan } = useAction(scanDispatchBale, { latency: 30, silent: true });
-  const remove = useAction(removeDispatchBale, { latency: 30, success: "Bale removed from the note" });
-  const done = useAction(finishLoading, { latency: 30, success: "Load marked as done — review the totals, then post" });
+  const { run: scan } = useScanDispatchBale({ latency: 30, silent: true });
+  const remove = useRemoveDispatchBale({ latency: 30, success: "Bale removed from the note" });
+  const done = useFinishLoading({ latency: 30, success: "Load marked as done — review the totals, then post" });
   const feed = useScanFeed(`dispatch-${id}`);
   const { track } = feed;
   const scanner = useRef<ScanController>(null);

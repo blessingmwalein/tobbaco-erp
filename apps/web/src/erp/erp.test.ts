@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { AppError } from "@tobacco/shared";
 import { ApiError } from "@/lib/api/client";
-import { ERP_MODULES, moduleWarnings, parseApiModules } from "./config";
+import { BRIDGED_MODULES, ERP_MODULES, moduleWarnings, parseApiModules } from "./config";
 import { ErpRuleError, toErpError } from "./errors";
 
 describe("switch config (NEXT_PUBLIC_ERP_API_MODULES)", () => {
@@ -42,6 +42,12 @@ describe("moduleWarnings (combinations that behave surprisingly while a neighbou
   it("warns that TIMB imports need the registers and setup they fill", () => {
     expect(w("admin,timb").join(" ")).toMatch(/switch 'registers' and 'setup' on/);
   });
+
+  it("warns that the floor block needs admin, registers, setup and timb on with it, and is silent when they are", () => {
+    expect(w("admin,registers,setup,floor").join(" ")).toMatch(/'floor'.*switch 'admin', 'registers', 'setup' and 'timb' on/);
+    expect(w("floor").join(" ")).toMatch(/'floor'/);
+    expect(w("admin,registers,setup,timb,floor")).toEqual([]);
+  });
 });
 
 describe("toErpError (API error → the error the pages already know how to show)", () => {
@@ -77,5 +83,13 @@ describe("toErpError (API error → the error the pages already know how to show
     expect(toErpError(net).message).toBe("Cannot reach the server. Check your connection and try again.");
     expect(toErpError(new Error("boom")).message).toBe("boom");
     expect(toErpError("text").message).toBe("text");
+  });
+});
+
+describe("bridged modules", () => {
+  it("every bridged module is a switchable module, and TIMB (import jobs, bookings, stop orders) is bridged", () => {
+    for (const m of BRIDGED_MODULES) expect(ERP_MODULES).toContain(m);
+    expect(BRIDGED_MODULES).toContain("timb");
+    expect(BRIDGED_MODULES).toContain("floor");
   });
 });

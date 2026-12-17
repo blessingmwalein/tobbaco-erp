@@ -26,8 +26,9 @@ import { formatDateTime } from "@tobacco/shared";
 import { RequirePermission } from "@/components/page-guard";
 import { StatusBadge } from "@/components/domain/status-badge";
 import { PermissionButton, useCurrentUser } from "@/lib/permissions";
-import { useAction, useDbQuery } from "@/mock/hooks";
-import { cancelApproval, decideApproval, selectApprovalRows, type ApprovalRow } from "@/mock/domain/approvals";
+import { useDbQuery } from "@/mock/hooks";
+import { useCancelApproval, useDecideApproval } from "@/erp/hooks/approvals";
+import { selectApprovalRows, type ApprovalRow } from "@/mock/domain/approvals";
 
 export default function ApprovalsPage() {
   const user = useCurrentUser();
@@ -89,8 +90,8 @@ export default function ApprovalsPage() {
 
 function ApprovalDialog({ row, currentUserId, onClose }: { row: ApprovalRow; currentUserId?: string; onClose: () => void }) {
   const [reason, setReason] = useState("");
-  const decide = useAction(decideApproval, { success: (a) => `${a.ref} ${a.status.toLowerCase()}` });
-  const cancel = useAction(cancelApproval, { success: "Request cancelled" });
+  const decide = useDecideApproval({ success: (a) => `${a.ref} ${a.status.toLowerCase()}` });
+  const cancel = useCancelApproval({ success: "Request cancelled" });
   const own = row.requestedBy === currentUserId;
   const pending = row.status === "PENDING";
 

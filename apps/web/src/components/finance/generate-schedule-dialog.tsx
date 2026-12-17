@@ -26,13 +26,9 @@ import {
 import { MESSAGES } from "@tobacco/shared";
 import { PermissionButton } from "@/lib/permissions";
 import { downloadCsv } from "@/lib/csv";
-import { useAction, useDb } from "@/mock/hooks";
-import {
-  generatePaymentSchedule,
-  payWithCloudPayMock,
-  recordCsvDownload,
-  type GenerateScheduleResult,
-} from "@/mock/domain/payments";
+import { useGeneratePaymentSchedule, usePayWithCloudPayMock, useRecordCsvDownload } from "@/erp/hooks/payments";
+import { useDb } from "@/mock/hooks";
+import type { GenerateScheduleResult } from "@/mock/domain/payments";
 
 const formSchema = z.object({
   invoicesDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Invoices date is required"),
@@ -81,9 +77,9 @@ function GenerateForm({ defaults, onClose }: { defaults?: GenerateDefaults; onCl
   const [result, setResult] = useState<GenerateScheduleResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [confirmCloudPay, setConfirmCloudPay] = useState(false);
-  const gen = useAction(generatePaymentSchedule, { silent: true });
-  const csv = useAction(recordCsvDownload, { silent: true });
-  const cloud = useAction(payWithCloudPayMock, { silent: true });
+  const gen = useGeneratePaymentSchedule({ silent: true });
+  const csv = useRecordCsvDownload({ silent: true });
+  const cloud = usePayWithCloudPayMock({ silent: true });
 
   const form = useForm<FormValues>({
     resolver: zodResolver(formSchema),

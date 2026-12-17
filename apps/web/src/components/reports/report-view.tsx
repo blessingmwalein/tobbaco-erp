@@ -2,8 +2,9 @@
 
 import { useMemo } from "react";
 import { FileDown, Info, Printer, SearchX } from "lucide-react";
-import { Callout, DataTable, EmptyState, Skeleton, StatCard, cn, type ColumnDef } from "@tobacco/ui";
+import { Callout, DataTable, EmptyState, Skeleton, StatCard, cn, toast, type ColumnDef } from "@tobacco/ui";
 import { formatDateTime } from "@tobacco/shared";
+import { downloadApiReportCsv, reportsOnApi } from "@/erp/hooks/reports";
 import { PermissionButton } from "@/lib/permissions";
 import { downloadCsv } from "@/lib/csv";
 import { displayValue, exportValue, type ReportDef, type ReportFilters, type ReportResult, type ReportRow } from "@/lib/reports";
@@ -57,12 +58,15 @@ export function ReportView({
     );
   }
 
+  // On the API the server hands out the file (and audits it); otherwise the browser builds it from what is on screen.
   const exportCsv = () =>
-    downloadCsv(
-      exportFilename(def, filters),
-      result.columns.map((c) => c.header),
-      result.rows.map((r) => result.columns.map((c) => exportValue(c, r))),
-    );
+    reportsOnApi()
+      ? void downloadApiReportCsv(def.slug, filters, exportFilename(def, filters)).catch((e: unknown) => toast.error(e instanceof Error ? e.message : "The export failed. Try again."))
+      : downloadCsv(
+          exportFilename(def, filters),
+          result.columns.map((c) => c.header),
+          result.rows.map((r) => result.columns.map((c) => exportValue(c, r))),
+        );
 
   return (
     <div className="flex flex-col gap-4">

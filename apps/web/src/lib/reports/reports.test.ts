@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { MockDb } from "@tobacco/shared";
 import { dbAt } from "@/mock/testing";
 import { REPORTS, exportValue, getReport, displayValue, type ReportFilters, type ReportResult } from "./index";
+import { inRange } from "./helpers";
 
 const TODAY: ReportFilters = { from: "2026-09-17", to: "2026-09-17" };
 
@@ -302,5 +303,16 @@ describe("export values", () => {
     expect(displayValue(gross, row)).toBe("$625.73");
     expect(exportValue(r.columns.find((c) => c.key === "date")!, row)).toBe("2026-09-17");
     expect(displayValue(r.columns.find((c) => c.key === "date")!, row)).toMatch(/^17 Sep/); // month abbreviation is locale-dependent
+  });
+});
+
+describe("inRange counts a timestamp on the Harare day", () => {
+  it("22:00Z on the 17th is the 18th in Harare; date-only values are left as they are", () => {
+    const on18 = { from: "2026-09-18", to: "2026-09-18" };
+    expect(inRange("2026-09-17T22:00:00.000Z", on18)).toBe(true);
+    expect(inRange("2026-09-18T21:59:00.000Z", on18)).toBe(true);
+    expect(inRange("2026-09-18T22:00:00.000Z", on18)).toBe(false);
+    expect(inRange("2026-09-18", on18)).toBe(true);
+    expect(inRange(undefined, on18)).toBe(false);
   });
 });

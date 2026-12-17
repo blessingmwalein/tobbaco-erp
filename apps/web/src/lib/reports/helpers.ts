@@ -2,9 +2,20 @@ import { formatDate, formatDateTime, formatInt, formatUsd, ticketValueCents, typ
 import type { Cell, ReportColumn, ReportFilters, ReportRow } from "./types";
 
 // ── Filters ─────────────────────────────────────────────────────
+/**
+ * The calendar day a record belongs to. A date-only value is already a day; a timestamp is counted on the Africa/Harare calendar
+ * (UTC+2, no daylight saving), so a scan at 01:00 on the 18th is the 18th, not the 17th. Same rule as the server's copy of the report
+ * builders (packages/validation/src/erp/reports/helpers.ts) — keep the two in step.
+ */
+export function businessDay(value: string): string {
+  if (!/T\d{2}:\d{2}.*(Z|[+-]\d{2}:?\d{2})$/.test(value)) return value.slice(0, 10);
+  const ms = Date.parse(value);
+  return Number.isNaN(ms) ? value.slice(0, 10) : new Date(ms + 2 * 3_600_000).toISOString().slice(0, 10);
+}
+
 export function inRange(date: string | undefined | null, f: ReportFilters): boolean {
   if (!date) return !f.from && !f.to;
-  const d = date.slice(0, 10);
+  const d = businessDay(date);
   if (f.from && d < f.from) return false;
   if (f.to && d > f.to) return false;
   return true;

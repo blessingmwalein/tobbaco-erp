@@ -22,8 +22,7 @@ import {
 } from "@tobacco/ui";
 import { interruptedTicketFormSchema, reasonSchema, startBarcodeFormSchema, type ReasonForm } from "@tobacco/validation";
 import { PermissionButton } from "@/lib/permissions";
-import { recordInterruptedTicket, setStartBarcode, splitSaleNote } from "@/mock/domain/tickets";
-import { useAction } from "@/mock/hooks";
+import { useRecordInterruptedTicket, useSetStartBarcode, useSplitSaleNote } from "@/erp/hooks/tickets";
 import type { Permission } from "@tobacco/shared";
 
 interface DialogProps {
@@ -50,7 +49,7 @@ function FooterButtons({ onCancel, permission, label, loading, testId, variant }
 /** Set Starting Barcode: the full 10-character barcode on the first ticket of the roll. */
 export function SetStartBarcodeDialog({ open, onOpenChange, gdnId, onDone }: DialogProps) {
   const [error, setError] = useState<string | null>(null);
-  const { run, isPending } = useAction(setStartBarcode, { silent: true });
+  const { run, isPending } = useSetStartBarcode({ silent: true });
   const form = useForm<{ startBarcode: string }>({ resolver: zodResolver(startBarcodeFormSchema), defaultValues: { startBarcode: "" } });
   const { errors } = form.formState;
   const submit = form.handleSubmit(async ({ startBarcode }) => {
@@ -86,7 +85,7 @@ export function SetStartBarcodeDialog({ open, onOpenChange, gdnId, onDone }: Dia
 /** Interrupted Ticket: the printer jammed or stock ran out part-way. */
 export function InterruptedTicketDialog({ open, onOpenChange, gdnId, onDone }: DialogProps) {
   const [error, setError] = useState<string | null>(null);
-  const { run, isPending } = useAction(recordInterruptedTicket, { silent: true });
+  const { run, isPending } = useRecordInterruptedTicket({ silent: true });
   const form = useForm<{ lastPrintedBarcode: string; newStartBarcode: string }>({
     resolver: zodResolver(interruptedTicketFormSchema),
     defaultValues: { lastPrintedBarcode: "", newStartBarcode: "" },
@@ -136,7 +135,7 @@ export function InterruptedTicketDialog({ open, onOpenChange, gdnId, onDone }: D
 /** Split this Sale: documented button, undocumented behaviour — simulated, records a note only. */
 export function SplitSaleDialog({ open, onOpenChange, gdnId, onDone }: DialogProps) {
   const [error, setError] = useState<string | null>(null);
-  const { run, isPending } = useAction(splitSaleNote, { silent: true });
+  const { run, isPending } = useSplitSaleNote({ silent: true });
   const form = useForm<{ note: string }>({ defaultValues: { note: "" } });
   const submit = form.handleSubmit(async ({ note }) => {
     setError(null);

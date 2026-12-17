@@ -6,8 +6,7 @@ import { Button, ConfirmDialog, toast, type ButtonProps } from "@tobacco/ui";
 import type { DispatchNote, ShipmentExport } from "@tobacco/shared";
 import { PermissionButton } from "@/lib/permissions";
 import { downloadTextFile } from "@/lib/csv";
-import { useAction } from "@/mock/hooks";
-import { cancelDispatch, generateShipmentFile, postDispatch, resetDispatchToDraft } from "@/mock/domain/dispatch";
+import { useCancelDispatch, useGenerateShipmentFile, usePostDispatch, useResetDispatchToDraft } from "@/erp/hooks/dispatch";
 import { ReasonDialog } from "./reason-dialog";
 
 /**
@@ -36,10 +35,10 @@ export function DispatchActionBar({
   const [cancelOpen, setCancelOpen] = useState(false);
   const [resetOpen, setResetOpen] = useState(false);
 
-  const post = useAction(postDispatch, { success: (n) => `Dispatch note ${n.ref} posted`, onSuccess: () => onPosted?.() });
-  const cancel = useAction(cancelDispatch, { silent: true });
-  const reset = useAction(resetDispatchToDraft, { silent: true });
-  const generate = useAction(generateShipmentFile, { success: (e) => `Shipment file ${e.filename} generated (${e.rowCount} rows)` });
+  const post = usePostDispatch({ success: (n) => `Dispatch note ${n.ref} posted`, onSuccess: () => onPosted?.() });
+  const cancel = useCancelDispatch({ silent: true });
+  const reset = useResetDispatchToDraft({ silent: true });
+  const generate = useGenerateShipmentFile({ success: (e) => `Shipment file ${e.filename} generated (${e.rowCount} rows)` });
 
   const draft = note.state === "DRAFT";
   const posted = note.state === "POSTED";

@@ -24,9 +24,10 @@ import { WorkspaceHeader } from "@/components/floor/workspace";
 import { DeliveryStatusBar } from "@/components/receiving/delivery-status-bar";
 import { PermissionButton } from "@/lib/permissions";
 import { useSession } from "@/lib/session";
-import { allocateNextBarcode, balesInTicketOrder, confirmTicketPrinting, printTickets, reverseTicketPrinting } from "@/mock/domain/tickets";
+import { balesInTicketOrder } from "@/mock/domain/tickets";
 import { deliveryTally } from "@/mock/domain/receiving";
-import { useAction, useDb } from "@/mock/hooks";
+import { useDb } from "@/mock/hooks";
+import { useAllocateNextBarcode, useConfirmTicketPrinting, usePrintTickets, useReverseTicketPrinting } from "@/erp/hooks/tickets";
 import { InterruptedTicketDialog, ReasonDialog, SetStartBarcodeDialog, SplitSaleDialog } from "./barcode-dialogs";
 import { TicketSheet } from "./ticket-preview";
 
@@ -51,10 +52,10 @@ export function TicketWorkspace({ gdnId }: { gdnId: string }) {
   const [confirm, setConfirm] = useState(false);
   const [showPreview, setShowPreview] = useState(false);
   const [notice, setNotice] = useState<{ tone: "success" | "danger"; text: string } | null>(null);
-  const nextAction = useAction(allocateNextBarcode, { silent: true });
-  const confirmAction = useAction(confirmTicketPrinting, { silent: true });
-  const printAction = useAction(printTickets, { silent: true });
-  const reverseAction = useAction(reverseTicketPrinting, { silent: true });
+  const nextAction = useAllocateNextBarcode({ silent: true });
+  const confirmAction = useConfirmTicketPrinting({ silent: true });
+  const printAction = usePrintTickets({ silent: true });
+  const reverseAction = useReverseTicketPrinting({ silent: true });
 
   if (!view) return <EmptyState title="Delivery note not found" description="Return to the ticket printing list." className="rounded-2xl border border-border bg-surface" />;
   const { note, grower, sellingPoint, bales, next, events } = view;

@@ -20,8 +20,7 @@ import {
 import type { PaymentScheduleLine } from "@tobacco/shared";
 import { bankConfirmationFormSchema, reasonSchema } from "@tobacco/validation";
 import type { z } from "zod";
-import { useAction } from "@/mock/hooks";
-import { recordPaymentConfirmation, recordPaymentFailure } from "@/mock/domain/payments";
+import { useRecordPaymentConfirmation, useRecordPaymentFailure } from "@/erp/hooks/payments";
 import { formatMoney } from "./money";
 
 type ConfirmValues = z.infer<typeof bankConfirmationFormSchema>;
@@ -47,7 +46,7 @@ export function ConfirmPaymentDialog({
 }
 
 function ConfirmForm({ line, onClose }: { line: PaymentScheduleLine; onClose: () => void }) {
-  const { run, isPending } = useAction(recordPaymentConfirmation, { silent: true, success: "Payment confirmation recorded" });
+  const { run, isPending } = useRecordPaymentConfirmation({ silent: true, success: "Payment confirmation recorded" });
   const [error, setError] = useState<string | null>(null);
   const form = useForm<ConfirmValues>({ resolver: zodResolver(bankConfirmationFormSchema), defaultValues: { reference: "", amount: "" } });
   const { errors } = form.formState;
@@ -106,7 +105,7 @@ export function FailPaymentDialog({
 }
 
 function FailForm({ line, onClose }: { line: PaymentScheduleLine; onClose: () => void }) {
-  const { run, isPending } = useAction(recordPaymentFailure, { silent: true, success: "Payment failure recorded" });
+  const { run, isPending } = useRecordPaymentFailure({ silent: true, success: "Payment failure recorded" });
   const [error, setError] = useState<string | null>(null);
   const form = useForm<ReasonValues>({ resolver: zodResolver(reasonSchema), defaultValues: { reason: "" } });
   const { errors } = form.formState;

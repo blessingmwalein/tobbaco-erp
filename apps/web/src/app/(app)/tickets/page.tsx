@@ -28,8 +28,8 @@ import { DeliveryQueue, type QueueRow } from "@/components/tickets/delivery-queu
 import { ReasonDialog } from "@/components/tickets/barcode-dialogs";
 import { useGuard } from "@/lib/permissions";
 import { userName } from "@/mock/ctx";
-import { printTickets, reverseTicketPrinting } from "@/mock/domain/tickets";
-import { useAction, useDbQuery } from "@/mock/hooks";
+import { useDbQuery } from "@/mock/hooks";
+import { usePrintTickets, useReverseTicketPrinting } from "@/erp/hooks/tickets";
 
 interface HistoryRow extends TicketEvent {
   docNo: string;
@@ -41,8 +41,8 @@ export default function TicketsOverviewPage() {
   const [dialog, setDialog] = useState<null | { kind: "reverse" | "reprint"; gdnId: string; docNo: string }>(null);
   const canReverse = useGuard("tickets.reverse-printing").allowed;
   const canPrint = useGuard("tickets.print").allowed;
-  const reverse = useAction(reverseTicketPrinting, { silent: true, success: (r) => r.message });
-  const print = useAction(printTickets, { silent: true, success: (r) => `Reprint of ${r.count} tickets recorded` });
+  const reverse = useReverseTicketPrinting({ silent: true, success: (r) => r.message });
+  const print = usePrintTickets({ silent: true, success: (r) => `Reprint of ${r.count} tickets recorded` });
 
   const { data: history, isLoading: loadingHistory } = useDbQuery(["ticket-history"], (db): HistoryRow[] =>
     [...db.ticketEvents]

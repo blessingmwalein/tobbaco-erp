@@ -20,8 +20,9 @@ import {
 } from "@tobacco/ui";
 import { dispatchInitiateFormSchema, type DispatchInitiateForm } from "@tobacco/validation";
 import { PermissionButton } from "@/lib/permissions";
-import { useAction, useDb } from "@/mock/hooks";
-import { PRODUCT_LABEL, initiateDispatch } from "@/mock/domain/dispatch";
+import { useInitiateDispatch } from "@/erp/hooks/dispatch";
+import { useDb } from "@/mock/hooks";
+import { PRODUCT_LABEL } from "@/mock/domain/dispatch";
 
 /** "Initiate Dispatch" (Manual 09, Step 1). Large fields — this is a floor form. */
 export function InitiateDispatchCard() {
@@ -32,7 +33,7 @@ export function InitiateDispatchCard() {
       .map((w) => ({ ...w, buyerNames: db.buyers.filter((b) => b.packingWarehouseCode === w.code).map((b) => b.code) })),
   );
   const [error, setError] = useState<string | null>(null);
-  const { run, isPending } = useAction(initiateDispatch, { silent: true });
+  const { run, isPending } = useInitiateDispatch({ silent: true });
 
   const form = useForm<DispatchInitiateForm>({
     resolver: zodResolver(dispatchInitiateFormSchema),

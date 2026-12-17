@@ -26,13 +26,18 @@ import { formatDate, formatDateTime } from "@tobacco/shared";
 import { RequirePermission } from "@/components/page-guard";
 import { StatusBadge } from "@/components/domain/status-badge";
 import { Gate } from "@/lib/permissions";
-import { useAction, useDbQuery } from "@/mock/hooks";
-import { deleteDispatch, selectDispatchHub, selectDispatchRows, type DispatchRow } from "@/mock/domain/dispatch";
+import { useDeleteDispatch } from "@/erp/hooks/dispatch";
+import { useDispatchHub } from "@/erp/hooks/dispatch-reads";
+import { useDbQuery } from "@/mock/hooks";
+import { selectDispatchRows, type DispatchRow } from "@/mock/domain/dispatch";
 
 export default function DispatchNotesPage() {
   const router = useRouter();
-  const { data, isLoading } = useDbQuery(["dispatch", "list"], (db) => ({ rows: selectDispatchRows(db), hub: selectDispatchHub(db), warehouses: db.warehouses }));
-  const del = useAction(deleteDispatch, { latency: 0 }); // always refuses with the documented message
+  const { data: base, isLoading: baseLoading } = useDbQuery(["dispatch", "list"], (db) => ({ rows: selectDispatchRows(db), warehouses: db.warehouses }));
+  const { data: hubData, isLoading: hubLoading } = useDispatchHub(); // the warehouses' ready counts come from the server when `floor` is on the API
+  const data = useMemo(() => (base ? { ...base, hub: hubData } : undefined), [base, hubData]);
+  const isLoading = baseLoading || hubLoading;
+  const del = useDeleteDispatch({ latency: 0 }); // always refuses with the documented message
   const [state, setState] = useState("");
   const [warehouse, setWarehouse] = useState("");
   const [from, setFrom] = useState("");

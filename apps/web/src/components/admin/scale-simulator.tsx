@@ -5,8 +5,8 @@ import { Scale } from "lucide-react";
 import { Badge, Callout, Card, CardContent, CardDescription, CardHeader, CardTitle, DataTable, DemoBadge, Field, Input, type ColumnDef } from "@tobacco/ui";
 import { formatDateTime, type ScaleReading } from "@tobacco/shared";
 import { PermissionButton } from "@/lib/permissions";
-import { useAction, useDbQuery } from "@/mock/hooks";
-import { simulateScaleReading } from "@/mock/domain/admin";
+import { useDbQuery } from "@/mock/hooks";
+import { useSimulateScaleReading } from "@/erp/hooks/receiving";
 
 type Row = ScaleReading & { captured: boolean };
 
@@ -18,7 +18,7 @@ export function ScaleSimulator() {
       .map((r) => ({ ...r, captured: db.bales.some((b) => b.scaleBarcode === r.scaleBarcode && !b.ejected) })),
   );
   const [mass, setMass] = useState("");
-  const { run, isPending } = useAction(simulateScaleReading, { success: (r) => `Simulated weigh event ${r.scaleBarcode} — ${r.mass} kg` });
+  const { run, isPending } = useSimulateScaleReading({ success: (r) => `Simulated weigh event ${r.scaleBarcode} — ${r.mass} kg` });
 
   const columns: ColumnDef<Row, unknown>[] = [
     { accessorKey: "scaleBarcode", header: "Scale barcode", cell: ({ getValue }) => <span className="font-mono text-[13px]">{getValue<string>()}</span> },

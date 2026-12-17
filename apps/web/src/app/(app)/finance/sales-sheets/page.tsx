@@ -24,9 +24,9 @@ import {
 } from "@tobacco/ui";
 import { SalesSheet } from "@/components/finance/sales-sheet";
 import { RequirePermission } from "@/components/page-guard";
+import { useSalesSheets } from "@/erp/hooks/sales-sheets";
 import { PermissionButton } from "@/lib/permissions";
-import { useDb, useDbQuery } from "@/mock/hooks";
-import { selectSalesSheets } from "@/mock/domain/payments";
+import { useDb } from "@/mock/hooks";
 
 export default function SalesSheetsPage() {
   return (
@@ -54,7 +54,7 @@ function Inner() {
     defaultValues: { saleDate: today, sellingPointId: sellingPoints[0]?.id ?? "EL", refNo: "0", batchNo: "0" },
   });
   const { errors } = form.formState;
-  const { data, isLoading, isFetching } = useDbQuery(["finance", "sales-sheets", applied], (db) => selectSalesSheets(db, applied!), { enabled: applied !== null });
+  const { data, isLoading, isFetching } = useSalesSheets(applied);
   const spName = (id: string) => sellingPoints.find((s) => s.id === id)?.name ?? id;
 
   return (

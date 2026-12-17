@@ -8,8 +8,8 @@ import { AlertTriangle, UserCheck, UserX } from "lucide-react";
 import { AppError, normaliseGrowerNo } from "@tobacco/shared";
 import { Callout, Field, Input, NativeSelect, toast } from "@tobacco/ui";
 import { addGrowerFormSchema, type AddGrowerForm } from "@tobacco/validation";
-import { useAction, useDb } from "@/mock/hooks";
-import { addGrowerToNote } from "@/mock/domain/receiving";
+import { useDb } from "@/mock/hooks";
+import { useAddGrowerToNote } from "@/erp/hooks/receiving";
 import { selectSaleContext } from "@/lib/sale-context";
 import { PermissionButton } from "@/lib/permissions";
 
@@ -31,7 +31,7 @@ export function GrowerNoInput({ id, error, ...props }: React.ComponentProps<type
 export function AddGrowerForm({ noteId }: { noteId: string }) {
   const ctx = useDb(selectSaleContext);
   const locations = useDb((db) => db.baleLocations);
-  const { run, isPending } = useAction(addGrowerToNote, { silent: true });
+  const { run, isPending } = useAddGrowerToNote({ silent: true });
   const [error, setError] = useState<string | null>(null);
 
   const saleDay = ctx.activeSaleDate ? Number(ctx.activeSaleDate.date.slice(8, 10)) : Number(ctx.today.slice(8, 10));

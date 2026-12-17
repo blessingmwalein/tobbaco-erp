@@ -14,12 +14,19 @@ import { anyErpApi } from "@/erp/config";
 // API on or off never mixes demo state with API-backed state.
 const STORAGE_KEY = anyErpApi ? "tobacco-erp-mock-db:api" : "tobacco-erp-mock-db";
 
+/**
+ * In API mode the store is only a cache the bridge refills from the server on every load: nothing is written to the browser's
+ * storage (the copy would hold real growers, bank accounts and payment lines, and the floor block's snapshots can be larger than
+ * the storage quota), and a copy left by an earlier session is never read.
+ */
+const PERSIST = !anyErpApi;
+
 let current: MockDb | null = null;
 const listeners = new Set<() => void>();
 const serverSnapshot = createSeedDb();
 
 function load(): MockDb {
-  if (typeof window !== "undefined") {
+  if (PERSIST && typeof window !== "undefined") {
     try {
       const raw = window.localStorage.getItem(STORAGE_KEY);
       if (raw) {
@@ -44,7 +51,7 @@ export function getServerDb(): MockDb {
 }
 
 function persist(db: MockDb) {
-  if (typeof window === "undefined") return;
+  if (!PERSIST || typeof window === "undefined") return;
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
   } catch {

@@ -1,6 +1,7 @@
 "use client";
 
 import { Suspense, useMemo, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { AlertTriangle, ArrowLeft, ArrowRight, CheckCircle2, Circle, FileText, UploadCloud, XCircle } from "lucide-react";
@@ -38,8 +39,11 @@ import {
   isImportType,
 } from "@/components/timb/import-parts";
 import { useCan, PermissionButton } from "@/lib/permissions";
-import { useAction, useDb } from "@/mock/hooks";
-import { IMPORT_PERMISSION, IMPORT_TYPE_INFO, importTimbFile, previewTimbFile, type ImportOutcome, type PreviewRow } from "@/mock/domain/timb";
+import { isErpApi } from "@/erp/config";
+import { useImportTimbFile } from "@/erp/hooks/timb";
+import { staffApi } from "@/lib/api/staff-session";
+import { useDb } from "@/mock/hooks";
+import { IMPORT_PERMISSION, IMPORT_TYPE_INFO, previewTimbFile, type ImportOutcome, type PreviewRow } from "@/mock/domain/timb";
 
 const STEPS = ["Type", "Upload", "Validate", "Preview", "Confirm", "Result"];
 
@@ -74,11 +78,19 @@ function Workspace() {
   const [outcome, setOutcome] = useState<ImportOutcome | null>(null);
   const [readError, setReadError] = useState<string | null>(null);
 
-  const preview = useDb((db) =>
+  const localPreview = useDb((db) =>
     type && source ? previewTimbFile(db, { type, filename: source.filename, content: source.content, sizeBytes: source.sizeBytes }) : null,
   );
+  // On the API the "already imported" check cannot run in the browser (the server fingerprints files with SHA-256, the mock does not),
+  // so that one flag comes from the server's preview, which writes nothing. Everything else in the preview is the same pure analysis.
+  const serverDuplicate = useQuery({
+    queryKey: ["erp", "timb", "preview", type, source?.filename, source?.sizeBytes, source?.content.length],
+    queryFn: () => staffApi.post<{ duplicateOf?: { id: string; ref: string } }>("/erp/timb/preview", { type, filename: source!.filename, content: source!.content }),
+    enabled: isErpApi("timb") && Boolean(type && source),
+  });
+  const preview = useMemo(() => (localPreview && serverDuplicate.data?.duplicateOf ? { ...localPreview, duplicateOf: serverDuplicate.data.duplicateOf } : localPreview), [localPreview, serverDuplicate.data]);
 
-  const { run, isPending } = useAction(importTimbFile, { silent: true });
+  const { run, isPending } = useImportTimbFile({ silent: true });
 
   const info = type ? IMPORT_TYPE_INFO[type] : null;
   const allowedToImport = type ? can(IMPORT_PERMISSION[type]) : false;

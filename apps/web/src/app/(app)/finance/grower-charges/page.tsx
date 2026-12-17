@@ -30,8 +30,8 @@ import {
 import { formatUsd, type GrowerCharge } from "@tobacco/shared";
 import { RequirePermission } from "@/components/page-guard";
 import { useGuard } from "@/lib/permissions";
-import { useAction, useDbQuery } from "@/mock/hooks";
-import { saveGrowerCharge } from "@/mock/domain/stop-orders";
+import { useSaveGrowerCharge } from "@/erp/hooks/deductions";
+import { useDbQuery } from "@/mock/hooks";
 
 export default function GrowerChargesPage() {
   return (
@@ -114,7 +114,7 @@ function Inner() {
 }
 
 function EditDialog({ charge, onOpenChange }: { charge: GrowerCharge | null; onOpenChange: (open: boolean) => void }) {
-  const { run, isPending } = useAction(saveGrowerCharge, { silent: true, success: "Grower charge updated" });
+  const { run, isPending } = useSaveGrowerCharge({ silent: true, success: "Grower charge updated" });
   const [error, setError] = useState<string | null>(null);
   const form = useForm<Values>({ resolver: zodResolver(schema), values: charge ? { name: charge.name, order: charge.order, active: charge.active } : { name: "", order: 1, active: true } });
   const { errors } = form.formState;

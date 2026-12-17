@@ -6,8 +6,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { Button, Callout, Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, Field, Textarea } from "@tobacco/ui";
 import { reasonSchema, type ReasonForm } from "@tobacco/validation";
 import { PermissionButton } from "@/lib/permissions";
-import { ejectBale } from "@/mock/domain/receiving";
-import { useAction } from "@/mock/hooks";
+import { useEjectBale } from "@/erp/hooks/receiving";
 
 /** Eject Bale using Scale Barcode — supervisor correction. Reason, user and time are audited. */
 export function EjectBaleDialog({
@@ -22,7 +21,7 @@ export function EjectBaleDialog({
   onDone?: () => void;
 }) {
   const [error, setError] = useState<string | null>(null);
-  const { run, isPending } = useAction(ejectBale, { success: "Bale ejected — it can be captured again", silent: true });
+  const { run, isPending } = useEjectBale({ success: "Bale ejected — it can be captured again", silent: true });
   const form = useForm<ReasonForm>({ resolver: zodResolver(reasonSchema), defaultValues: { reason: "" } });
   const { errors } = form.formState;
 

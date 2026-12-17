@@ -44,8 +44,9 @@ import { formatMoney } from "@/components/finance/money";
 import { downloadCsv } from "@/lib/csv";
 import { PermissionButton } from "@/lib/permissions";
 import { userName } from "@/mock/ctx";
-import { useAction, useDbQuery } from "@/mock/hooks";
-import { payWithCloudPayMock, recordCsvDownload, scheduleCsv } from "@/mock/domain/payments";
+import { usePayWithCloudPayMock, useRecordCsvDownload } from "@/erp/hooks/payments";
+import { useDbQuery } from "@/mock/hooks";
+import { scheduleCsv } from "@/mock/domain/payments";
 import { saleFinancials } from "@/mock/domain/stop-orders";
 
 export default function PayBatchPage() {
@@ -75,8 +76,8 @@ function Inner() {
   const [confirmLine, setConfirmLine] = useState<PaymentScheduleLine | null>(null);
   const [failLine, setFailLine] = useState<PaymentScheduleLine | null>(null);
   const [cloudFor, setCloudFor] = useState<PaymentSchedule | null>(null);
-  const csv = useAction(recordCsvDownload, { silent: true });
-  const cloud = useAction(payWithCloudPayMock, { silent: true });
+  const csv = useRecordCsvDownload({ silent: true });
+  const cloud = usePayWithCloudPayMock({ silent: true });
 
   const { data, isLoading } = useDbQuery(["finance", "pay-batch", batchNo], (db) => {
     const batch = db.payBatches.find((p) => p.no === batchNo);

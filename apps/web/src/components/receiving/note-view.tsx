@@ -31,8 +31,8 @@ import type { DeliveryNote, TransporterNote } from "@tobacco/shared";
 import { StatusBadge } from "@/components/domain/status-badge";
 import { GdnLink } from "@/components/domain/entity-links";
 import { PermissionButton } from "@/lib/permissions";
-import { completeTransporterNote, removeGrowerFromNote, updateTransporterDetails } from "@/mock/domain/receiving";
-import { useAction, useDb } from "@/mock/hooks";
+import { useDb } from "@/mock/hooks";
+import { useCompleteTransporterNote, useRemoveGrowerFromNote, useUpdateTransporterDetails } from "@/erp/hooks/receiving";
 import { AddGrowerForm } from "./add-grower-form";
 import { TransporterForm } from "./transporter-form";
 
@@ -92,7 +92,7 @@ export function NoteSummary({ note, onEdit }: { note: TransporterNote; onEdit?: 
 function GrowersTable({ note, editable }: { note: TransporterNote; editable: boolean }) {
   const growers = useDb((db) => db.growers);
   const notes = useDb((db) => db.deliveryNotes);
-  const { run: remove, isPending } = useAction(removeGrowerFromNote, { success: "Grower removed from the note" });
+  const { run: remove, isPending } = useRemoveGrowerFromNote({ success: "Grower removed from the note" });
   return (
     <Table aria-label="Growers on this delivery note" data-testid="note-growers">
       <TableHeader>
@@ -153,8 +153,8 @@ export function NoteView({ note, onNew }: { note: TransporterNote; onNew: () => 
   const [confirming, setConfirming] = useState(false);
   const [editing, setEditing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const { run: complete, isPending } = useAction(completeTransporterNote, { silent: true });
-  const { run: update, isPending: updating } = useAction(updateTransporterDetails, { success: "Transporter details updated", silent: true });
+  const { run: complete, isPending } = useCompleteTransporterNote({ silent: true });
+  const { run: update, isPending: updating } = useUpdateTransporterDetails({ success: "Transporter details updated", silent: true });
   const gdns = useDb((db) => note.growers.map((g) => db.deliveryNotes.find((d) => d.id === g.gdnId)).filter((d): d is DeliveryNote => Boolean(d)));
 
   if (note.state === "COMPLETED") {

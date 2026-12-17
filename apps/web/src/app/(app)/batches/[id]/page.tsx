@@ -35,14 +35,15 @@ import { RequirePermission } from "@/components/page-guard";
 import { StatusBadge } from "@/components/domain/status-badge";
 import { GrowerLink, SaleLink } from "@/components/domain/entity-links";
 import { PermissionButton, useGuard } from "@/lib/permissions";
-import { useAction, useDbQuery } from "@/mock/hooks";
-import { postBatch, selectBatchDetail, setBatchPrice } from "@/mock/domain/batches";
+import { useDbQuery } from "@/mock/hooks";
+import { usePostBatch, useSetBatchPrice } from "@/erp/hooks/batches";
+import { selectBatchDetail } from "@/mock/domain/batches";
 
 export default function BatchDetailPage() {
   const { id } = useParams<{ id: string }>();
   const { data: d, isLoading } = useDbQuery(["batch", id], (db) => selectBatchDetail(db, id));
   const [confirm, setConfirm] = useState(false);
-  const post = useAction(postBatch, { success: MESSAGES.BATCH_POSTED.text });
+  const post = usePostBatch({ success: MESSAGES.BATCH_POSTED.text });
 
   if (isLoading && !d) return <Skeleton className="h-96 rounded-2xl" />;
   if (!d) return <ErrorState title="Batch not found" action={<Button asChild variant="secondary"><Link href="/batches">Back to batches</Link></Button>} />;
@@ -177,7 +178,7 @@ function BatchRowEditor({ bale, batchId, posted }: { bale: Bale; batchId: string
   const saved = bale.batchPriceCents;
   const [value, setValue] = useState(saved !== undefined ? String(saved) : "");
   const [error, setError] = useState<string | null>(null);
-  const set = useAction(setBatchPrice, { latency: 0, silent: true });
+  const set = useSetBatchPrice({ latency: 0, silent: true });
   const guard = useGuard("batch.capture-price");
   const unsold = Boolean(bale.saleCode);
   const mismatch = posted && !unsold && bale.priceCents !== undefined && saved !== undefined && bale.priceCents !== saved;

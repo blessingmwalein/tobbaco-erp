@@ -26,13 +26,13 @@ import { StatusBadge } from "@/components/domain/status-badge";
 import { DispatchActionBar } from "@/components/dispatch/action-bar";
 import { DispatchBalesTable } from "@/components/dispatch/bale-table";
 import { downloadTextFile } from "@/lib/csv";
-import { useDbQuery } from "@/mock/hooks";
-import { PRODUCT_LABEL, selectDispatchDetail } from "@/mock/domain/dispatch";
+import { useDispatchDetail } from "@/erp/hooks/dispatch-reads";
+import { PRODUCT_LABEL } from "@/mock/domain/dispatch";
 
 export default function DispatchDetailPage() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
-  const { data, isLoading } = useDbQuery(["dispatch", "detail", id], (db) => selectDispatchDetail(db, id));
+  const { data, isLoading } = useDispatchDetail(id);
 
   if (isLoading) {
     return (

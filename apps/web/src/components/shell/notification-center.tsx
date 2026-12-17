@@ -4,14 +4,13 @@ import Link from "next/link";
 import { Bell, CheckCheck } from "lucide-react";
 import { Button, Popover, PopoverContent, PopoverTrigger, Timeline, cn } from "@tobacco/ui";
 import { formatDateTime } from "@tobacco/shared";
-import { useAction, useDb } from "@/mock/hooks";
+import { useDb } from "@/mock/hooks";
+import { useMarkAllNotificationsRead } from "@/erp/hooks/notifications";
 
 export function NotificationCenter({ inverted }: { inverted?: boolean }) {
   const items = useDb((db) => db.notifications);
   const unread = items.filter((n) => !n.read).length;
-  const { run: markAll } = useAction((ctx) => {
-    for (const n of ctx.db.notifications) n.read = true;
-  }, { latency: 0 });
+  const { run: markAll } = useMarkAllNotificationsRead({ latency: 0 });
 
   return (
     <Popover>

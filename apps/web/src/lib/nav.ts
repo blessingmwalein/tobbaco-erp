@@ -16,6 +16,7 @@ import {
   LayoutDashboard,
   Layers,
   ListChecks,
+  Disc3,
   PackageCheck,
   Printer,
   Receipt,
@@ -99,6 +100,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { label: "Price batches", href: "/batches", icon: Layers, permission: "batch.view", keywords: "batch processing" },
       { label: "Sales & balancing", href: "/sales", icon: Scale, permission: "sales.view", keywords: "ticket processing balance" },
       { label: "Approvals", href: "/approvals", icon: ListChecks, permission: "approvals.view" },
+      { label: "Flow Disk", href: "/sales/flow-disk", icon: Disc3, permission: "sales.flow-disk", keywords: "buyer file export hand over" },
     ],
   },
   {

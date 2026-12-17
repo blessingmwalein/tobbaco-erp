@@ -6,14 +6,15 @@ import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitl
 import { formatDateTime } from "@tobacco/shared";
 import { StatusBadge } from "@/components/domain/status-badge";
 import { selectSaleContext } from "@/lib/sale-context";
-import { createTransporterNote, deliveryTally } from "@/mock/domain/receiving";
-import { useAction, useDb } from "@/mock/hooks";
+import { deliveryTally } from "@/mock/domain/receiving";
+import { useDb } from "@/mock/hooks";
+import { useCreateTransporterNote } from "@/erp/hooks/receiving";
 import { TransporterForm } from "./transporter-form";
 
 /** Step 1 of Manual 03: create the transporter delivery note — plus a way back to open notes and open deliveries. */
 export function NewNoteView({ onOpen }: { onOpen: (id: string) => void }) {
   const ctx = useDb(selectSaleContext);
-  const { run, isPending } = useAction(createTransporterNote, { silent: true });
+  const { run, isPending } = useCreateTransporterNote({ silent: true });
   const notes = useDb((db) => [...db.transporterNotes].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 6));
   const waiting = useDb((db) =>
     db.deliveryNotes

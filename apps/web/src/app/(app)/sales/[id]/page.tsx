@@ -48,9 +48,9 @@ import { BalancePreviewPanel } from "@/components/sales/balance-preview";
 import { SaleStatusBar } from "@/components/sales/sale-status-bar";
 import { GdnLink, GrowerLink } from "@/components/domain/entity-links";
 import { PermissionButton } from "@/lib/permissions";
-import { useAction, useDb, useDbQuery } from "@/mock/hooks";
-import { requestSaleReversal } from "@/mock/domain/approvals";
-import { balanceSale, releaseSale, selectSaleDetail } from "@/mock/domain/sales";
+import { useDb, useDbQuery } from "@/mock/hooks";
+import { useBalanceSale, useReleaseSale, useRequestSaleReversal } from "@/erp/hooks/sales";
+import { selectSaleDetail } from "@/mock/domain/sales";
 
 export default function SaleDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -60,9 +60,9 @@ export default function SaleDetailPage() {
   const [confirmRelease, setConfirmRelease] = useState(false);
   const [reverseOpen, setReverseOpen] = useState(false);
   const [reason, setReason] = useState("");
-  const balance = useAction(balanceSale, { success: MESSAGES.SALE_BALANCED.text, silent: false });
-  const release = useAction(releaseSale, { success: "Sale released for dispatch" });
-  const reverse = useAction(requestSaleReversal, {
+  const balance = useBalanceSale({ success: MESSAGES.SALE_BALANCED.text, silent: false });
+  const release = useReleaseSale({ success: "Sale released for dispatch" });
+  const reverse = useRequestSaleReversal({
     success: (r) => (r.mode === "REQUESTED" ? `Reversal requested — ${r.approval?.ref} awaits an approver` : "Sale reversed to Draft"),
   });
 

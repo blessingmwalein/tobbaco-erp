@@ -22,13 +22,10 @@ import {
 import { RequirePermission } from "@/components/page-guard";
 import { ScanPanel, WorkspaceHeader } from "@/components/floor/workspace";
 import { PermissionButton, useCan } from "@/lib/permissions";
-import { useAction, useDb } from "@/mock/hooks";
+import { useDb } from "@/mock/hooks";
+import { useLookupBale, useSaveAllDetails, useSaveBuying, useSaveClassification } from "@/erp/hooks/capture";
 import {
   HESSIAN_OWNERS,
-  lookupBale,
-  saveAllDetails,
-  saveBuying,
-  saveClassification,
   selectCaptureQueue,
   type BaleCaptureView,
   type CaptureField,
@@ -77,7 +74,7 @@ export function CaptureStation({ mode }: { mode: CaptureMode }) {
   const meta = MODE[mode];
   const [current, setCurrent] = useState<BaleCaptureView | null>(null);
   const [last, setLast] = useState<BaleCaptureView | null>(null);
-  const lookup = useAction(lookupBale, { latency: 30, silent: true });
+  const lookup = useLookupBale({ latency: 30, silent: true });
   const queue = useDb(selectCaptureQueue);
 
   const onScan = useCallback(
@@ -180,9 +177,9 @@ function CaptureForm({
     saleCode: view.saleCode ?? "",
   });
   const [result, setResult] = useState<CaptureSaveResult | null>(null);
-  const classify = useAction(saveClassification, { latency: 30, silent: true });
-  const buying = useAction(saveBuying, { latency: 30, silent: true });
-  const all = useAction(saveAllDetails, { latency: 30, silent: true });
+  const classify = useSaveClassification({ latency: 30, silent: true });
+  const buying = useSaveBuying({ latency: 30, silent: true });
+  const all = useSaveAllDetails({ latency: 30, silent: true });
   const [error, setError] = useState<string | null>(null);
 
   const showClass = mode === "classification" || mode === "all";

@@ -33,8 +33,9 @@ import { StatusBadge } from "@/components/domain/status-badge";
 import { SimulateScan, TallyCard, WorkspaceHeader } from "@/components/floor/workspace";
 import { PermissionButton } from "@/lib/permissions";
 import { useUi } from "@/lib/ui-store";
-import { captureBale, completeGrowerDelivery, deliveryTally, weighNextBale } from "@/mock/domain/receiving";
-import { useAction, useDb } from "@/mock/hooks";
+import { deliveryTally } from "@/mock/domain/receiving";
+import { useDb } from "@/mock/hooks";
+import { useCaptureBale, useCompleteGrowerDelivery, useWeighNextBale } from "@/erp/hooks/receiving";
 import { GrowerNoInput } from "./add-grower-form";
 import { DeliveryStatusBar } from "./delivery-status-bar";
 import { EjectBaleDialog } from "./eject-bale-dialog";
@@ -263,7 +264,7 @@ function CaptureForm({
     resolver: zodResolver(baleCaptureFormSchema),
     defaultValues: { scaleBarcode: "", growerNo: digits(note.growerNo), group: "", lot: "" },
   });
-  const { run } = useAction(captureBale, { latency: 30, silent: true });
+  const { run } = useCaptureBale({ latency: 30, silent: true });
   const { errors } = form.formState;
   const { setValue, setFocus } = form;
 
@@ -359,7 +360,7 @@ function ScaleFeed({
   onPick: (barcode: string) => void;
   disabled: boolean;
 }) {
-  const { run, isPending } = useAction(weighNextBale, { latency: 30, success: (r) => `Weighed ${r.scaleBarcode}: ${r.mass} kg (simulated)` });
+  const { run, isPending } = useWeighNextBale({ latency: 30, success: (r) => `Weighed ${r.scaleBarcode}: ${r.mass} kg (simulated)` });
   return (
     <Card data-testid="scale-feed">
       <CardHeader>
@@ -406,7 +407,7 @@ function CompleteSection({ note, tally, openNotes }: { note: DeliveryNote; tally
   const [confirm, setConfirm] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
-  const { run, isPending } = useAction(completeGrowerDelivery, { silent: true });
+  const { run, isPending } = useCompleteGrowerDelivery({ silent: true });
   const next = openNotes.find((n) => n.id !== note.id);
 
   const doComplete = async () => {

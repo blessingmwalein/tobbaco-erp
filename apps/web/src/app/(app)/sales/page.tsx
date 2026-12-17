@@ -17,8 +17,9 @@ import { RequirePermission } from "@/components/page-guard";
 import { StatusBadge } from "@/components/domain/status-badge";
 import { GdnLink, GrowerLink } from "@/components/domain/entity-links";
 import { useGuard } from "@/lib/permissions";
-import { useAction, useDb, useDbQuery } from "@/mock/hooks";
-import { releaseSale, selectSaleRows, type SaleRow } from "@/mock/domain/sales";
+import { useDb, useDbQuery } from "@/mock/hooks";
+import { useReleaseSale } from "@/erp/hooks/sales";
+import { selectSaleRows, type SaleRow } from "@/mock/domain/sales";
 
 export default function SalesPage() {
   const router = useRouter();
@@ -27,7 +28,7 @@ export default function SalesPage() {
   const [date, setDate] = useState("ALL");
   const [status, setStatus] = useState("ALL");
   const { data, isLoading } = useDbQuery(["sales"], selectSaleRows);
-  const release = useAction(releaseSale, { success: "Sale released for dispatch" });
+  const release = useReleaseSale({ success: "Sale released for dispatch" });
   const canRelease = useGuard("sales.release");
   const rows = (data ?? []).filter((r) => (date === "ALL" || r.saleDate === date) && (status === "ALL" || r.status === status));
   const count = (s: string) => rows.filter((r) => r.status === s).length;

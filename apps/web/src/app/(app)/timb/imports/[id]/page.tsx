@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo } from "react";
+import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { ArrowLeft, FileX, RotateCcw } from "lucide-react";
@@ -25,6 +26,8 @@ import { IMPORT_TYPE_LABEL, MESSAGES, formatDateTime, type ImportJob } from "@to
 import { StatusBadge } from "@/components/domain/status-badge";
 import { CountTile, DevFormatCallout, DownloadErrorsButton, RowErrorsTable, formatSize } from "@/components/timb/import-parts";
 import { RequirePermission } from "@/components/page-guard";
+import { isErpApi } from "@/erp/config";
+import { staffApi } from "@/lib/api/staff-session";
 import { useDbQuery } from "@/mock/hooks";
 import { userName } from "@/mock/ctx";
 import { IMPORT_TYPE_INFO } from "@/mock/domain/timb";
@@ -43,6 +46,8 @@ function Detail() {
     const job = db.importJobs.find((j) => j.id === id);
     return job ? { job, userName: userName(db, job.userId) } : null;
   });
+  // On the API the history list carries no file contents (the bridge copy is light); the detail fetches the first rows of this one file.
+  const rows = useQuery({ queryKey: ["erp", "timb", "job", id], queryFn: () => staffApi.get<ImportJob>(`/erp/timb/jobs/${encodeURIComponent(id)}`), enabled: isErpApi("timb") && Boolean(data) });
 
   if (isLoading) return <Skeleton className="h-96 rounded-2xl" />;
   if (!data) {
@@ -60,7 +65,7 @@ function Detail() {
       />
     );
   }
-  return <JobView job={data.job} importedBy={data.userName} />;
+  return <JobView job={rows.data ? { ...data.job, records: rows.data.records } : data.job} importedBy={data.userName} />;
 }
 
 function JobView({ job, importedBy }: { job: ImportJob; importedBy: string }) {

@@ -33,8 +33,8 @@ import { centsToDecimalString, formatDateTime, formatUsd, type InternalInvoice, 
 import { RequirePermission } from "@/components/page-guard";
 import { GrowerLink } from "@/components/domain/entity-links";
 import { PermissionButton } from "@/lib/permissions";
-import { useAction, useDb, useDbQuery } from "@/mock/hooks";
-import { addInternalInvoice, addMerchantLoan } from "@/mock/domain/stop-orders";
+import { useAddInternalInvoice, useAddMerchantLoan } from "@/erp/hooks/deductions";
+import { useDb, useDbQuery } from "@/mock/hooks";
 
 type StopOrderRow = StopOrder & { name: string; creditorName: string };
 type InvoiceRow = InternalInvoice & { name: string; creditorName: string };
@@ -255,7 +255,7 @@ function GrowerCreditorFields({ form, amountLabel, amountKey }: { form: ReturnTy
 }
 
 function InvoiceDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
-  const { run, isPending } = useAction(addInternalInvoice, { silent: true, success: "Internal invoice added" });
+  const { run, isPending } = useAddInternalInvoice({ silent: true, success: "Internal invoice added" });
   const [error, setError] = useState<string | null>(null);
   const form = useForm<InvoiceForm>({ resolver: zodResolver(invoiceSchema), defaultValues: { growerNo: "", creditorCode: "", description: "", amount: "" } });
   const submit = form.handleSubmit(async (v) => {
@@ -305,7 +305,7 @@ type LoanForm = z.infer<typeof loanSchema>;
 function LoanDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
   const growers = useDb((db) => db.growers);
   const creditors = useDb((db) => db.creditors);
-  const { run, isPending } = useAction(addMerchantLoan, { silent: true, success: "Merchant loan added" });
+  const { run, isPending } = useAddMerchantLoan({ silent: true, success: "Merchant loan added" });
   const [error, setError] = useState<string | null>(null);
   const form = useForm<LoanForm>({ resolver: zodResolver(loanSchema), defaultValues: { growerNo: "", creditorCode: "", balance: "" } });
   const { errors } = form.formState;
