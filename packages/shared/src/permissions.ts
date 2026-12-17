@@ -78,6 +78,7 @@ export const PERMISSION_GROUPS = [
       ["sales.reverse", "Reverse a balanced sale"],
       ["sales.approve", "Approve sale exceptions"],
       ["sales.release", "Release a sale for dispatch"],
+      ["sales.flow-disk", "Generate the Flow Disk file for a buyer"],
       ["approvals.view", "View approvals"],
       ["approvals.request", "Request an approval"],
       ["approvals.decide", "Approve or reject requests"],

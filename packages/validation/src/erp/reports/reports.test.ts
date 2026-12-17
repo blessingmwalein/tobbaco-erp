@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createSeedDb } from "@tobacco/shared/fixtures";
-import { REPORTS, REPORT_AREAS, displayValue, exportValue, getReport, inRange, type ReportFilters } from "./index";
+import { REPORTS, REPORT_AREAS, businessDay, displayValue, exportValue, getReport, inRange, type ReportFilters } from "./index";
 
 /**
  * The report library is the SAME code the browser's mock layer runs (apps/web/src/lib/reports — the web copy is deleted when the web is
@@ -58,13 +58,24 @@ describe("every report runs over a data set", () => {
 });
 
 describe("inRange", () => {
-  it("is inclusive at both ends and ignores the time of day", () => {
+  it("is inclusive at both ends and counts a timestamp on the Harare calendar day", () => {
     const f = { from: "2026-09-17", to: "2026-09-18" };
-    expect(inRange("2026-09-17T00:00:00Z", f)).toBe(true);
-    expect(inRange("2026-09-18T23:59:59Z", f)).toBe(true);
+    expect(inRange("2026-09-17", f)).toBe(true);
+    expect(inRange("2026-09-18", f)).toBe(true);
     expect(inRange("2026-09-16", f)).toBe(false);
     expect(inRange("2026-09-19", f)).toBe(false);
+    expect(inRange("2026-09-17T12:00:00.000Z", f)).toBe(true);
     expect(inRange(undefined, f)).toBe(false);
     expect(inRange(undefined, {})).toBe(true);
+  });
+
+  it("22:00 UTC is already the next day in Harare (UTC+2): a late scan belongs to the day the floor calls it", () => {
+    expect(businessDay("2026-09-17T21:59:59.000Z")).toBe("2026-09-17");
+    expect(businessDay("2026-09-17T22:00:00.000Z")).toBe("2026-09-18");
+    expect(businessDay("2026-09-18T00:30:00+02:00")).toBe("2026-09-18");
+    expect(businessDay("2026-09-17")).toBe("2026-09-17");
+    expect(inRange("2026-09-17T22:30:00.000Z", { from: "2026-09-18", to: "2026-09-18" })).toBe(true);
+    expect(inRange("2026-09-17T22:30:00.000Z", { from: "2026-09-17", to: "2026-09-17" })).toBe(false);
+    expect(inRange("2026-09-18T22:00:00.000Z", { from: "2026-09-18", to: "2026-09-18" })).toBe(false);
   });
 });

@@ -134,6 +134,21 @@ describe("planPaymentSchedule — the documented checks, in order", () => {
     expect(plan({ batchNo: 1001, existing: [{ ...existing[0]!, status: "FAILED" }] }).ok).toBe(true);
     expect(plan({ batchNo: 1001, existing: [{ ...existing[0]!, currency: "ZWL" }] }).ok).toBe(true);
   });
+  it("a schedule generated again after a Failed one gets its own id, reference, file name and bank transaction ids (they are unique)", () => {
+    const failed = { payBatchNo: 1001, currency: "USD", status: "FAILED" as const, ref: "PSCH-1001-USD" };
+    const first = plan({ batchNo: 1001 });
+    const second = plan({ batchNo: 1001, existing: [failed] });
+    const third = plan({ batchNo: 1001, existing: [failed, { ...failed, ref: "PSCH-1001-USD-R2" }] });
+    if (!first.ok || !second.ok || !third.ok) throw new Error("expected three plans");
+    expect(first.schedules[0]).toMatchObject({ id: "psch-1001-usd", ref: "PSCH-1001-USD", csvFilename: "payment_schedule_1001_USD.csv" });
+    expect(second.schedules[0]).toMatchObject({ id: "psch-1001-usd-r2", ref: "PSCH-1001-USD-R2", csvFilename: "payment_schedule_1001_USD_r2.csv" });
+    expect(third.schedules[0]!.ref).toBe("PSCH-1001-USD-R3");
+    const ids = [first, second, third].flatMap((p) => p.schedules[0]!.lines.map((l) => l.id));
+    expect(new Set(ids).size).toBe(ids.length);
+    const txIds = [first, second, third].flatMap((p) => p.schedules[0]!.lines.map((l) => l.transactionId));
+    expect(new Set(txIds).size).toBe(txIds.length);
+    expect(second.schedules[0]!.lines[0]!.id).toMatch(/-1$/); // the line sequence is still the last segment
+  });
   it("with several pay batches, schedules the unscheduled ones in order and skips the scheduled", () => {
     const candidateSales = [
       { id: "a", growerNo: "V100060", payBatchNo: 1002, netCents: 100 },

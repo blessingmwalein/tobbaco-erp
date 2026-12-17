@@ -2,7 +2,8 @@ import { z } from "zod";
 import { toCsvText } from "./payments";
 import { erpIsoDateSchema } from "./registers";
 import { exportValue } from "./reports/helpers";
-import type { ReportColumn, ReportResult } from "./reports/types";
+import type { Permission } from "@tobacco/shared";
+import type { FilterKey, ReportArea, ReportColumn, ReportDef, ReportFilters, ReportResult } from "./reports/types";
 
 /**
  * Serving reports from the server: the date window that bounds what is loaded, and the CSV export. Pure.
@@ -63,3 +64,45 @@ export function reportCsv(result: Pick<ReportResult, "columns" | "rows">): strin
 }
 
 export const reportFilename = (slug: string, from: string, to: string): string => `${slug}_${from}_${to}.csv`;
+
+/** One line of the report catalogue as the server serves it (the builder function stays on the server). */
+export interface ErpReportCatalogueEntry {
+  slug: string;
+  title: string;
+  description: string;
+  area: ReportArea;
+  filters: FilterKey[];
+  statusLabel?: string;
+  statusOptions?: Array<{ value: string; label: string }>;
+  batchKind?: "pay" | "price";
+  /** The extra permission the report needs on top of `reports.view`. */
+  permission?: Permission;
+  externalHref?: string;
+  /** Whether the signed-in user may run it. */
+  allowed: boolean;
+}
+
+/** A report run for one window: the rows and key figures, plus what produced them. */
+export interface ErpReportResponse extends ReportResult {
+  slug: string;
+  title: string;
+  window: { from: string; to: string };
+  filters: ReportFilters;
+  generatedAt: string;
+}
+
+export function reportCatalogueEntry(def: ReportDef, has: (permission: Permission) => boolean): ErpReportCatalogueEntry {
+  return {
+    slug: def.slug,
+    title: def.title,
+    description: def.description,
+    area: def.area,
+    filters: def.filters,
+    ...(def.statusLabel ? { statusLabel: def.statusLabel } : {}),
+    ...(def.statusOptions ? { statusOptions: def.statusOptions } : {}),
+    ...(def.batchKind ? { batchKind: def.batchKind } : {}),
+    ...(def.permission ? { permission: def.permission } : {}),
+    ...(def.externalHref ? { externalHref: def.externalHref } : {}),
+    allowed: !def.permission || has(def.permission),
+  };
+}

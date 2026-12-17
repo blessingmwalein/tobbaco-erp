@@ -209,6 +209,7 @@ export const ROLES: RoleDef[] = [
       "sales.reverse",
       "sales.approve",
       "sales.release",
+      "sales.flow-disk",
       "approvals.view",
       "approvals.request",
       "approvals.decide",

@@ -141,7 +141,12 @@ export function planPaymentSchedule(input: PlanScheduleInput): SchedulePlan {
     const byGrower = new Map<string, PaymentSale[]>();
     for (const s of candidates.filter((x) => x.payBatchNo === batchNo)) byGrower.set(s.growerNo, [...(byGrower.get(s.growerNo) ?? []), s]);
 
-    const scheduleId = `psch-${batchNo}-${cur}`;
+    // A schedule whose lines all failed is not "live" (see above) and may be generated again — but its id and reference are unique, so
+    // every further attempt gets its own suffix (PSCH-1001-USD, PSCH-1001-USD-R2, …) and its bank transaction ids differ too.
+    const attempt = 1 + input.existing.filter((s) => s.payBatchNo === batchNo && s.currency === currency && s.status === "FAILED").length;
+    const idTag = attempt === 1 ? "" : `-r${attempt}`;
+    const refTag = attempt === 1 ? "" : `-R${attempt}`;
+    const scheduleId = `psch-${batchNo}-${cur}${idTag}`;
     const lines: PlannedPaymentLine[] = [];
     const excluded: PlannedSchedule["excluded"] = [];
     let n = 0;
@@ -165,7 +170,7 @@ export function planPaymentSchedule(input: PlanScheduleInput): SchedulePlan {
       }
       n += 1;
       lines.push({
-        id: `pline-${batchNo}-${cur}-${n}`,
+        id: `pline-${batchNo}-${cur}${idTag}-${n}`,
         growerNo,
         beneficiary: account.accountName,
         currency,
@@ -174,7 +179,7 @@ export function planPaymentSchedule(input: PlanScheduleInput): SchedulePlan {
         debitAccount: input.settings.debitAccount,
         companyName: input.settings.companyName,
         batchReference: String(batchNo),
-        transactionId: `${batchNo}-${currency}-${n}`,
+        transactionId: `${batchNo}-${currency}${refTag}-${n}`,
         bankCode: account.bankCode,
         bank: account.bankName,
         branchCode: account.branchCode,
@@ -185,7 +190,7 @@ export function planPaymentSchedule(input: PlanScheduleInput): SchedulePlan {
     if (lines.length === 0) {
       return refuse({ text: `No growers in pay batch ${batchNo} have a ${currency} bank account, so the schedule would only contain the header row (Manual 08 open item 2). Load grower banking details first.` });
     }
-    schedules.push({ id: scheduleId, ref: `PSCH-${batchNo}-${currency}`, payBatchNo: batchNo, currency, invoicesDate: input.invoicesDate, csvFilename: `payment_schedule_${batchNo}_${currency}.csv`, lines, excluded });
+    schedules.push({ id: scheduleId, ref: `PSCH-${batchNo}-${currency}${refTag}`, payBatchNo: batchNo, currency, invoicesDate: input.invoicesDate, csvFilename: `payment_schedule_${batchNo}_${currency}${attempt === 1 ? "" : `_r${attempt}`}.csv`, lines, excluded });
   }
   return { ok: true, schedules, excluded: excludedAll };
 }
