@@ -63,12 +63,12 @@ describeDb("tobacco components", () => {
   });
 
   describe("the list", () => {
-    it("starts with the five defaults, in order, readable by warehouse roles but not by a viewer", async () => {
+    it("starts with the five defaults, in order, readable by every role that can see the warehouse", async () => {
       const list = (await get(manager, "/components").expect(200)).body as Array<{ code: string; name: string; active: boolean }>;
       expect(list.slice(0, 5).map((c) => c.code)).toEqual(["LAMINA", "FINES", "SHORT_STEMS", "LONG_STEMS", "MIXED_STEM"]);
       expect(list.slice(0, 5).map((c) => c.name)).toEqual(["Lamina", "Fines", "Short Stems", "Long Stems", "Mixed Stem"]);
       await get(supervisor, "/components").expect(200);
-      await get(viewer, "/components").expect(403);
+      await get(viewer, "/components").expect(200); // read-only: the viewer sees the component in the inventory too (changing it is tested below)
     });
 
     it("only a warehouse manager configures it: add, rename, switch off; a code is never reused", async () => {

@@ -94,7 +94,7 @@ describeDb("processed cartons", () => {
     const r = await receive(d.id, w.id, [{ grade: "P1", cartons: 3, massKg: "100.0" }, { grade: "P2", cartons: 4, massKg: "12.5" }]);
     expect(r).toMatchObject({ status: "OPEN", cartons: 7, stored: 0, massKg: "112.5" });
     expect(r.cartonList).toHaveLength(7);
-    for (const c of r.cartonList) { expect(checkCartonBarcode(c.barcode)).toBe(true); expect(c.status).toBe("EXPECTED"); }
+    for (const c of r.cartonList) { expect(checkCartonBarcode(c.barcode).valid).toBe(true); expect(c.status).toBe("EXPECTED"); }
     expect(new Set(r.cartonList.map((c) => c.barcode)).size).toBe(7);
     const kg = (g: string) => r.cartonList.filter((c) => c.grade === g).map((c) => Math.round(Number(c.massKg) * 10)).reduce((a, b) => a + b, 0);
     expect(kg("P1")).toBe(1000); // 100.0 kg over 3 cartons: 33.4 + 33.3 + 33.3, no drift
@@ -189,11 +189,12 @@ describeDb("processed cartons", () => {
     const r = await receive(d.id, w.id, [{ grade: "P1", cartons: 2, massKg: "8.0" }]);
     await scan(ops, r.id, r.cartonList[0]!.barcode).expect(201);
     expect((await reload(r.id)).status).toBe("OPEN");
-    expect(await dispatchStatus(d.id)).toBe("PARTIALLY_RETURNED");
+    expect(await dispatchStatus(d.id)).toBe("DISPATCHED"); // one carton is not yet a returned delivery
     const last = await scan(ops, r.id, r.cartonList[1]!.barcode).expect(201);
     expect(last.body).toMatchObject({ complete: true, progress: { complete: true, stored: 2 } });
     const done = await reload(r.id);
     expect(done.status).toBe("CONFIRMED");
+    expect(await dispatchStatus(d.id)).toBe("PARTIALLY_RETURNED"); // the delivery is complete: now the dispatch is (partly) returned
     expect(code(await scan(ops, r.id, r.cartonList[1]!.barcode).expect(409))).toBe("RECEIPT_CLOSED");
   });
 
@@ -244,9 +245,10 @@ describeDb("processed cartons", () => {
     const rec = (await get(viewer, `${P}/reconciliation/${d.id}`).expect(200)).body;
     expect(rec).toMatchObject({ sentBales: 3, receipts: 1, cartons: 2, unstoredCartons: 1, closedAt: null });
     expect(Number(rec.sentKg)).toBeCloseTo(sent, 1);
-    expect(Number(rec.returnedKg)).toBeCloseTo(back, 1);
-    expect(Number(rec.lossKg)).toBeCloseTo(sent - back, 1);
-    expect(Number(rec.lossPct)).toBeCloseTo(((sent - back) / sent) * 100, 0);
+    const stored = Number(r.cartonList[0]!.massKg); // only the carton scanned onto a deck counts as returned; the other is "unstored"
+    expect(Number(rec.returnedKg)).toBeCloseTo(stored, 1);
+    expect(Number(rec.lossKg)).toBeCloseTo(sent - stored, 1);
+    expect(Number(rec.lossPct)).toBeCloseTo(((sent - stored) / sent) * 100, 0);
     const list = (await get(viewer, `${P}/reconciliation`).expect(200)).body.items as Array<{ dispatch: { id: string } }>;
     expect(list.some((x) => x.dispatch.id === d.id)).toBe(true);
   });

@@ -16,6 +16,7 @@ import { ENV, type Env } from "../../../config/env";
 import { PrismaService } from "../../../database/prisma.service";
 import { AuditService } from "../../audit/audit.service";
 import { businessDate } from "../common/erp-clock";
+import { workingWindow, type WorkingWindow } from "../common/working-window";
 
 /** Who may see the bank-file values (they name a real company bank account in production). */
 const BANK_VIEWERS: Permission[] = ["admin.settings", "payments.generate-schedule", "payments.export", "payments.confirm-payment"];
@@ -60,6 +61,11 @@ export class ErpSettingsService {
     const v = await this.values();
     if (BANK_VIEWERS.some((p) => principal.permissions.has(p))) return v;
     return { ...v, debitAccount: MASK, bankCsvTransactionType: MASK };
+  }
+
+  /** The business days the floor snapshots carry (see `working-window.ts`). */
+  workingWindow(): WorkingWindow {
+    return workingWindow(businessDate(this.env.ERP_BUSINESS_DATE), this.env.ERP_FLOOR_WINDOW_DAYS);
   }
 
   async context(principal: StaffPrincipal): Promise<ErpContext> {

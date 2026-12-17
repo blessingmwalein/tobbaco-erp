@@ -1,7 +1,7 @@
 import { buildTicketBarcode } from "@tobacco/shared";
 import { LedgerService } from "../src/modules/ledger/ledger.service";
 import { API, bearer, boot, describeDb, loginBuyer, type Harness } from "./helpers";
-import { makeBale, makePurchase } from "./fixtures";
+import { makeImportedBale as makeBale, makePurchase } from "./fixtures";
 
 /**
  * Missing bales: report → investigate → resolve → approve (second sign-off), what an approval does to the stock and to receiving /

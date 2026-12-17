@@ -1,18 +1,21 @@
-import { Body, Controller, Get, HttpCode, Inject, Param, Post } from "@nestjs/common";
+import { Body, Controller, Get, HttpCode, Inject, Param, Post, Query } from "@nestjs/common";
 import { ApiBearerAuth, ApiTags } from "@nestjs/swagger";
 import {
   confirmPaymentBodySchema,
   generateScheduleBodySchema,
   recordFailureBodySchema,
+  salesSheetsQuerySchema,
   type ConfirmPaymentBody,
   type GenerateScheduleBody,
   type RecordFailureBody,
+  type SalesSheetsQuery,
 } from "@tobacco/validation";
 import { z } from "zod";
 import { CurrentStaff, ReqMeta, RequireStaffPermission, StaffOnly, type RequestMeta } from "../../common/decorators";
 import type { StaffPrincipal } from "../../common/principal";
 import { ZodValidationPipe } from "../../common/zod-validation.pipe";
 import { ErpPaymentsService } from "./payments/erp-payments.service";
+import { ErpSalesSheetsService } from "./payments/erp-sales-sheets.service";
 
 const idParam = new ZodValidationPipe(z.string().trim().min(1).max(80));
 
@@ -25,12 +28,22 @@ const idParam = new ZodValidationPipe(z.string().trim().min(1).max(80));
 @StaffOnly()
 @Controller("erp/payments")
 export class ErpPaymentsController {
-  constructor(@Inject(ErpPaymentsService) private readonly payments: ErpPaymentsService) {}
+  constructor(
+    @Inject(ErpPaymentsService) private readonly payments: ErpPaymentsService,
+    @Inject(ErpSalesSheetsService) private readonly salesSheets: ErpSalesSheetsService,
+  ) {}
 
+  /** Never refuses a signed-in user: the content is filtered by permission inside the service. */
   @Get("snapshot")
-  @RequireStaffPermission("payments.view")
   snapshot(@CurrentStaff() staff: StaffPrincipal) {
     return this.payments.snapshot(staff);
+  }
+
+  /** The grower sales sheets of one sale day (read-only; tickets, deductions, net and where the payment stands). */
+  @Get("sales-sheets")
+  @RequireStaffPermission("payments.view")
+  salesSheetList(@CurrentStaff() staff: StaffPrincipal, @Query(new ZodValidationPipe(salesSheetsQuerySchema)) q: SalesSheetsQuery) {
+    return this.salesSheets.list(staff, q);
   }
 
   @Post("schedules")

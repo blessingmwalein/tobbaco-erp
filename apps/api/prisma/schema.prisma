@@ -289,6 +289,7 @@ model StaffUser {
 
   roles         StaffUserRole[]
   sellingPoints StaffUserSellingPoint[]
+  notificationReads ErpNotificationRead[]
 
   @@map("staff_users")
 }
@@ -822,6 +823,39 @@ model TicketEvent {
 
   @@index([gdnId, at])
   @@map("ticket_events")
+}
+
+/// A bell notification (internal ERP). One row per event; WHO sees it is `audience` (a permission key — null means every signed-in staff
+/// user) and `sellingPointId` (null means every floor). Whether a user has read it is a row in `ErpNotificationRead`, so one person
+/// reading a notification never hides it from a colleague. `level` is checked by the database: info | success | warning | error.
+model ErpNotification {
+  id             String   @id @default(uuid()) @db.Uuid
+  createdAt      DateTime @default(now())
+  level          String
+  title          String
+  body           String
+  href           String?
+  audience       String?
+  sellingPointId String?
+  actorId        String?  @db.Uuid
+
+  reads ErpNotificationRead[]
+
+  @@index([createdAt(sort: Desc)])
+  @@map("erp_notifications")
+}
+
+model ErpNotificationRead {
+  notificationId String   @db.Uuid
+  userId         String   @db.Uuid
+  readAt         DateTime @default(now())
+
+  notification ErpNotification @relation(fields: [notificationId], references: [id], onDelete: Cascade)
+  user         StaffUser       @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([notificationId, userId])
+  @@index([userId])
+  @@map("erp_notification_reads")
 }
 
 /// "Your next barcode is saved automatically": each user's own roll position (Manual 04).

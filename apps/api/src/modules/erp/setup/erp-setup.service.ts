@@ -6,6 +6,7 @@ import type { RequestMeta } from "../../../common/decorators";
 import type { StaffPrincipal } from "../../../common/principal";
 import { PrismaService } from "../../../database/prisma.service";
 import { AuditService } from "../../audit/audit.service";
+import { ErpNotificationsService } from "../notifications/erp-notifications.service";
 import { fail, failText, notFoundText } from "../common/erp-error";
 import { assertSellingPoint, lockSellingPoint, mayWorkAt } from "../common/selling-point";
 import { dateColumn, toSaleDate, toStartOfDay } from "../erp-dto";
@@ -32,6 +33,7 @@ export class ErpSetupService {
   constructor(
     @Inject(PrismaService) private readonly prisma: PrismaService,
     @Inject(AuditService) private readonly audit: AuditService,
+    @Inject(ErpNotificationsService) private readonly notifications: ErpNotificationsService,
     @Inject(ErpSettingsService) private readonly settings: ErpSettingsService,
   ) {}
 
@@ -139,6 +141,7 @@ export class ErpSetupService {
         });
         const dto = toStartOfDay(row);
         await this.audit.record(tx, actor, { action: "start-of-day.post", entityType: "StartOfDay", entityId: dto.id, entityRef: dto.sellingDate, next: dto, reason: `Exchange rate ${dto.exchangeRate}` }, meta);
+        await this.notifications.emit(tx, actor, { level: "success", title: "Start of Day posted", body: `${dto.sellingDate} at ${dto.exchangeRate}`, href: "/setup/start-of-day", sellingPointId: sp });
         return dto;
       });
     } catch (e) {

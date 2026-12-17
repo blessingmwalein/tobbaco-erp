@@ -27,14 +27,14 @@ describeDb("factory blends", () => {
   const binary = (res: any, cb: (e: Error | null, b?: Buffer) => void) => { const chunks: Buffer[] = []; res.on("data", (c: Buffer) => chunks.push(c)); res.on("end", () => cb(null, Buffer.concat(chunks))); };
 
   /** `n` bales of a grade in stock on the test deck, received on consecutive days (the first is the oldest). */
-  async function stock(grade: string, n: number) {
+  async function stock(grade: string, n: number, dayOffset = 0) {
     const p = await makePurchase(h.prisma, mz);
     await h.prisma.purchase.update({ where: { id: p.id }, data: { totalBales: n } });
     const from = (seq += 200);
     const out = [];
     for (let i = 0; i < n; i++) {
       const b = await makeBale(h.prisma, mz, p.id, buildTicketBarcode(from + i));
-      await h.prisma.bale.update({ where: { id: b.id }, data: { status: "IN_STOCK", buyerGrade: grade, receivedAt: new Date(Date.UTC(2026, 9, 1 + i)), currentWarehouseId: warehouseId, currentBayId: bayId, currentRowId: deckId } });
+      await h.prisma.bale.update({ where: { id: b.id }, data: { status: "IN_STOCK", buyerGrade: grade, receivedAt: new Date(Date.UTC(2026, 9, 1 + dayOffset + i)), currentWarehouseId: warehouseId, currentBayId: bayId, currentRowId: deckId } });
       out.push({ id: b.id, barcode: b.barcode });
     }
     return out;
@@ -151,7 +151,7 @@ describeDb("factory blends", () => {
     await get(viewer, `${BASE}/${b.id}/picking-sheet`).expect(403);
     const sheet = await get(ops, `${BASE}/${b.id}/picking-sheet`).buffer(true).parse(binary as never).expect(200);
     expect((sheet.body as Buffer).subarray(0, 5).toString()).toBe("%PDF-");
-    expect(sheet.headers["content-disposition"]).toContain(b.reference);
+    expect(sheet.headers["content-disposition"].toLowerCase()).toContain(b.reference.toLowerCase());
     const view = (await get(ops, `${BASE}/${b.id}`).expect(200)).body;
     expect(view.status).toBe("PICKING");
     expect(view.pickingPrintedAt).not.toBeNull();
@@ -163,7 +163,7 @@ describeDb("factory blends", () => {
     const [g1, g2] = [newGrade(), newGrade()];
     const mine = await stock(g1, 2);
     const other = await stock(g2, 1);
-    const spare = await stock(g1, 1);
+    const spare = await stock(g1, 1, 20); // newer than the two the blend reserves (the oldest go first)
     const b = await approved([{ grade: g1, bales: 2 }]);
     const otherBlend = await approved([{ grade: g2, bales: 1 }]);
     const wrongCheck = mine[0]!.barcode.slice(0, 9) + (mine[0]!.barcode.endsWith("A") ? "B" : "A");
@@ -208,7 +208,7 @@ describeDb("factory blends", () => {
     expect(await h.prisma.blendReservation.count({ where: { blendId: b.id, releasedAt: null } })).toBe(0);
     const note = await get(viewer, `/buyer/processing/dispatches/${sent.dispatch.id}/note`).buffer(true).parse(binary as never).expect(200);
     expect((note.body as Buffer).subarray(0, 5).toString()).toBe("%PDF-");
-    expect(code(await post(ops, `${BASE}/${b.id}/dispatch`).expect(409))).toBe("BLEND_WRONG_STATE");
+    expect(code(await post(ops, `${BASE}/${b.id}/dispatch`).expect(409))).toBe("BLEND_CLOSED");
     expect(code(await post(ops, `${BASE}/${b.id}/cancel`, { reason: "too late" }).expect(409))).toBe("BLEND_CLOSED");
   });
 

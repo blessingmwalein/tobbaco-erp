@@ -275,7 +275,8 @@ export class BlendsService {
 
   /** ONE conditional update: the blend must still be in `from`. A second person acting at the same moment finds it changed. */
   private async claim(tx: TenantTx, id: string, from: BlendStatus[], data: Prisma.BlendUncheckedUpdateManyInput) {
-    const claimed = await tx.blend.updateMany({ where: { id, status: { in: from } }, data });
+    // `updatedAt` is always written: an update with nothing to change runs no SQL and would report count 0 ("someone else changed it").
+    const claimed = await tx.blend.updateMany({ where: { id, status: { in: from } }, data: { ...data, updatedAt: new Date() } });
     if (claimed.count !== 1) throw AppError.conflict("BLEND_CHANGED", "Someone else changed this blend: reload and try again");
   }
 

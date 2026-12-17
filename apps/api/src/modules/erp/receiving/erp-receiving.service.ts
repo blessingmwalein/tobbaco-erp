@@ -22,6 +22,8 @@ import {
 } from "@tobacco/validation";
 import type { RequestMeta } from "../../../common/decorators";
 import type { StaffPrincipal } from "../../../common/principal";
+import { inSnapshotAudience } from "../common/snapshot-audience";
+import { deliveryNoteOpenOrRecent } from "../common/working-window";
 import { ENV, type Env } from "../../../config/env";
 import { PrismaService, type Tx } from "../../../database/prisma.service";
 import { AuditService } from "../../audit/audit.service";
@@ -101,15 +103,22 @@ export class ErpReceivingService {
 
   // ── reads ─────────────────────────────────────────────────────────────
   async snapshot(actor: StaffPrincipal): Promise<ErpReceivingSnapshot> {
+    // Never refuses a signed-in user (the web waits for this before it opens); staff outside the floor chain simply get nothing.
+    if (!inSnapshotAudience(actor, "receiving")) return { transporterNotes: [], deliveryNotes: [], bales: [], scaleReadings: [] };
     const ctx = await this.settings.context(actor);
     const scope = this.scope(actor);
+    // The working window (ERP_FLOOR_WINDOW_DAYS): recent days plus anything unfinished, however old.
+    const w = this.settings.workingWindow();
+    const notesWhere = { ...scope, OR: [{ createdAt: { gte: w.fromInstant } }, { state: "OPEN" as const }] };
+    const deliveryWhere = { season: ctx.seasonYear, ...scope, ...deliveryNoteOpenOrRecent(w) };
     const [notes, deliveries, bales, readings] = await Promise.all([
-      this.prisma.transporterNote.findMany({ where: scope, orderBy: { createdAt: "desc" }, take: SNAPSHOT_NOTES, include: { lines: true } }),
-      this.prisma.deliveryNote.findMany({ where: { season: ctx.seasonYear, ...scope }, orderBy: { createdAt: "desc" }, take: SNAPSHOT_DELIVERIES }),
-      this.prisma.floorBale.findMany({ where: { deliveryNote: { season: ctx.seasonYear, ...scope } }, orderBy: { capturedAt: "asc" }, take: SNAPSHOT_BALES }),
+      this.prisma.transporterNote.findMany({ where: notesWhere, orderBy: { createdAt: "desc" }, take: SNAPSHOT_NOTES, include: { lines: true } }),
+      this.prisma.deliveryNote.findMany({ where: deliveryWhere, orderBy: { createdAt: "desc" }, take: SNAPSHOT_DELIVERIES }),
+      // Newest first so that a cap, if it ever bites, drops the oldest bales (never the ones being worked on); put back in capture order below.
+      this.prisma.floorBale.findMany({ where: { deliveryNote: deliveryWhere }, orderBy: { capturedAt: "desc" }, take: SNAPSHOT_BALES }),
       this.prisma.scaleReading.findMany({ orderBy: { weighedAt: "desc" }, take: SNAPSHOT_READINGS }),
     ]);
-    return { transporterNotes: notes.map(toTransporterNote), deliveryNotes: deliveries.map(toDeliveryNote), bales: bales.map(toFloorBale), scaleReadings: readings.map(toScaleReading) };
+    return { transporterNotes: notes.map(toTransporterNote), deliveryNotes: deliveries.map(toDeliveryNote), bales: bales.reverse().map(toFloorBale), scaleReadings: readings.map(toScaleReading) };
   }
 
   // ── transporter delivery note ─────────────────────────────────────────

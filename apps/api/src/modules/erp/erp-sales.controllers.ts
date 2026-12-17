@@ -138,10 +138,10 @@ export class ErpSalesController {
 export class ErpApprovalsController {
   constructor(@Inject(ErpApprovalsService) private readonly approvals: ErpApprovalsService) {}
 
+  /** Never refuses a signed-in user: the content is filtered by permission inside the service. */
   @Get("snapshot")
-  @RequireStaffPermission("approvals.view")
-  snapshot() {
-    return this.approvals.snapshot();
+  snapshot(@CurrentStaff() staff: StaffPrincipal) {
+    return this.approvals.snapshot(staff);
   }
 
   @Post()

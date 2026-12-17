@@ -2,7 +2,7 @@ import { buildTicketBarcode } from "@tobacco/shared";
 import { LedgerService } from "../src/modules/ledger/ledger.service";
 import { parseShipmentJson } from "../src/modules/shipments/shipments.parser";
 import { API, bearer, boot, describeDb, loginBuyer, type Harness } from "./helpers";
-import { makeBale, makePurchase } from "./fixtures";
+import { makeImportedBale as makeBale, makePurchase } from "./fixtures";
 
 /**
  * Shipments created in the system by the dispatch clerk: create → scan onto the truck (capacity) → dispatch → split the rest →
@@ -98,6 +98,7 @@ describeDb("buyer shipments created by the dispatch clerk", () => {
 
       await h.prisma.bale.update({ where: { id: a.bales[5]!.id }, data: { status: "IN_STOCK" } });
       expect(code(await scan(s1.id, a.codes[5]!).expect(409))).toBe("BALE_NOT_AVAILABLE");
+      await h.prisma.bale.update({ where: { id: a.bales[5]!.id }, data: { status: "EXPECTED" } }); // put it back: the ledger projection is checked later in this file
     });
 
     it("stops at the truck's capacity, takes a bale off and loads it again, and the limit cannot drop below what is loaded", async () => {
@@ -194,7 +195,7 @@ describeDb("buyer shipments created by the dispatch clerk", () => {
     const a = await purchaseOf(2, 2_004_000);
     const s = await draft(a.p.id);
     for (const c of a.codes) await scan(s.id, c).expect(201);
-    expect(code(await post(clerk, `/buyer/shipments/${s.id}/cancel`, { reason: "no" }).expect(422))).toBeUndefined(); // validation message, not a rule code
+    expect(code(await post(clerk, `/buyer/shipments/${s.id}/cancel`, { reason: "no" }).expect(422))).toBe("VALIDATION_FAILED"); // the reason is too short: a validation message
     await post(clerk, `/buyer/shipments/${s.id}/cancel`, { reason: "Wrong truck" }).expect(201);
     expect(await h.prisma.buyerShipmentBale.count({ where: { shipmentId: s.id } })).toBe(0);
     expect((await get(clerk, `/buyer/shipments/${s.id}/loading`)).body.status).toBe("CANCELLED");

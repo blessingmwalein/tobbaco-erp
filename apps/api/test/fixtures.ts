@@ -60,3 +60,14 @@ export async function makeBale(
     },
   });
 }
+
+/**
+ * A bale that came in the way a real one does: with the `IMPORTED` event the Flow Disk import writes, so the ledger's
+ * `reconcileProjection` (stored status = status derived from the events) holds for bales nobody has touched yet.
+ * Use this, not `makeBale`, in specs that assert that projection.
+ */
+export async function makeImportedBale(...args: Parameters<typeof makeBale>) {
+  const bale = await makeBale(...args);
+  await args[0].baleEvent.create({ data: { buyerOrganisationId: args[1], baleId: bale.id, type: "IMPORTED", refType: "FlowDiskImport", refLabel: "test fixture" } });
+  return bale;
+}

@@ -32,8 +32,8 @@ import { ErpTicketsService } from "./tickets/erp-tickets.service";
 export class ErpTicketsController {
   constructor(@Inject(ErpTicketsService) private readonly tickets: ErpTicketsService) {}
 
+  /** Never refuses a signed-in user: the content is filtered by permission inside the service. */
   @Get("snapshot")
-  @RequireStaffPermission("tickets.view")
   snapshot(@CurrentStaff() staff: StaffPrincipal) {
     return this.tickets.snapshot(staff);
   }
@@ -96,8 +96,8 @@ export class ErpTicketsController {
 export class ErpFloorSummaryController {
   constructor(@Inject(ErpFloorSummaryService) private readonly floor: ErpFloorSummaryService) {}
 
+  /** Never refuses a signed-in user: the content is filtered by permission inside the service. */
   @Get("snapshot")
-  @RequireStaffPermission("floor-summary.view")
   snapshot(@CurrentStaff() staff: StaffPrincipal) {
     return this.floor.snapshot(staff);
   }

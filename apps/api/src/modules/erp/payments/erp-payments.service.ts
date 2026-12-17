@@ -22,7 +22,9 @@ import type { StaffPrincipal } from "../../../common/principal";
 import { ENV, type Env } from "../../../config/env";
 import { PrismaService, type Tx } from "../../../database/prisma.service";
 import { AuditService } from "../../audit/audit.service";
+import { ErpNotificationsService } from "../notifications/erp-notifications.service";
 import { fail, failText, notFoundText } from "../common/erp-error";
+import { inSnapshotAudience } from "../common/snapshot-audience";
 import { assertSellingPoint } from "../common/selling-point";
 import { dateColumn, lineSequence, toPaymentLine, toPaymentSchedule, toPaymentTransaction } from "../erp-dto";
 import { ErpSettingsService } from "../settings/erp-settings.service";
@@ -66,6 +68,7 @@ export class ErpPaymentsService {
   constructor(
     @Inject(PrismaService) private readonly prisma: PrismaService,
     @Inject(AuditService) private readonly audit: AuditService,
+    @Inject(ErpNotificationsService) private readonly notifications: ErpNotificationsService,
     @Inject(ErpSettingsService) private readonly settings: ErpSettingsService,
     @Inject(ENV) private readonly env: Env,
   ) {}
@@ -101,8 +104,11 @@ export class ErpPaymentsService {
 
   // ── reads ─────────────────────────────────────────────────────────────
   async snapshot(actor: StaffPrincipal): Promise<ErpPaymentsSnapshot> {
+    // Never refuses a signed-in user (the web waits for this before it opens); staff outside this step of the chain get nothing.
+    if (!inSnapshotAudience(actor, "payments")) return { schedules: [], lines: [], transactions: [] };
     const scope = actor.sellingPointIds.length > 0 ? { sellingPointId: { in: actor.sellingPointIds } } : {};
-    const schedules = await this.prisma.paymentSchedule.findMany({ where: scope, orderBy: [{ payBatchNo: "desc" }, { currency: "asc" }], take: SNAPSHOT_SCHEDULES });
+    const w = this.settings.workingWindow(); // recent days plus every schedule not fully paid (ERP_FLOOR_WINDOW_DAYS)
+    const schedules = await this.prisma.paymentSchedule.findMany({ where: { ...scope, OR: [{ invoicesDate: { gte: w.fromDate } }, { status: { not: "PAID" } }] }, orderBy: [{ payBatchNo: "desc" }, { currency: "asc" }], take: SNAPSHOT_SCHEDULES });
     const ids = schedules.map((s) => s.id);
     const [lines, transactions] = await Promise.all([
       loadByKeys(ids, (c) => this.prisma.paymentScheduleLine.findMany({ where: { scheduleId: { in: c } } })),
@@ -257,6 +263,7 @@ export class ErpPaymentsService {
       await this.recordTx(tx, actor, { scheduleId: schedule.id, lineId, kind: "FAILED", amountCents: Number(line.amountCents), note: check.reason });
       await this.recompute(tx, schedule.id);
       await this.audit.record(tx, actor, { action: "payments.record-failure", entityType: "PaymentScheduleLine", entityId: lineId, entityRef: `${line.growerNo} · ${line.transactionId}`, previous: { status: line.status }, next: { status: "FAILED" }, reason: check.reason }, meta);
+      await this.notifications.emit(tx, actor, { level: "warning", title: "Payment failed", body: `${line.growerNo}: ${check.reason}`, href: `/finance/payments/${schedule.payBatchNo}`, audience: "payments.view", sellingPointId: schedule.sellingPointId });
       return toPaymentLine(failed);
     }, TX_OPTIONS);
   }

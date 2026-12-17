@@ -1,12 +1,14 @@
 import { Inject, Injectable } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
 import type { Approval, ErpApprovalsSnapshot } from "@tobacco/shared";
-import { checkApprovalRequest, checkCancel, checkDecision, checkReversal, type DecideApprovalBody, type RequestApprovalBody } from "@tobacco/validation";
+import { APPROVAL_ACTION_LABEL, checkApprovalRequest, checkCancel, checkDecision, checkReversal, type DecideApprovalBody, type RequestApprovalBody } from "@tobacco/validation";
 import type { RequestMeta } from "../../../common/decorators";
 import type { StaffPrincipal } from "../../../common/principal";
 import { PrismaService, type Tx } from "../../../database/prisma.service";
 import { AuditService } from "../../audit/audit.service";
+import { ErpNotificationsService } from "../notifications/erp-notifications.service";
 import { failText, notFoundText } from "../common/erp-error";
+import { inSnapshotAudience } from "../common/snapshot-audience";
 import { nextErpSequence } from "../common/erp-sequence";
 import { assertSellingPoint } from "../common/selling-point";
 import { toApproval } from "../erp-dto";
@@ -30,12 +32,16 @@ export class ErpApprovalsService {
   constructor(
     @Inject(PrismaService) private readonly prisma: PrismaService,
     @Inject(AuditService) private readonly audit: AuditService,
+    @Inject(ErpNotificationsService) private readonly notifications: ErpNotificationsService,
     @Inject(ErpSettingsService) private readonly settings: ErpSettingsService,
     @Inject(ErpSalesService) private readonly sales: ErpSalesService,
   ) {}
 
-  async snapshot(): Promise<ErpApprovalsSnapshot> {
-    const rows = await this.prisma.approval.findMany({ orderBy: { requestedAt: "desc" }, take: SNAPSHOT_ROWS });
+  async snapshot(actor: StaffPrincipal): Promise<ErpApprovalsSnapshot> {
+    // Never refuses a signed-in user (the web waits for this before it opens); staff outside this step of the chain get nothing.
+    if (!inSnapshotAudience(actor, "approvals")) return { approvals: [] };
+    const w = this.settings.workingWindow(); // recent days plus every request still pending (ERP_FLOOR_WINDOW_DAYS)
+    const rows = await this.prisma.approval.findMany({ where: { OR: [{ requestedAt: { gte: w.fromInstant } }, { status: "PENDING" }] }, orderBy: { requestedAt: "desc" }, take: SNAPSHOT_ROWS });
     return { approvals: rows.map(toApproval) };
   }
 
@@ -48,6 +54,7 @@ export class ErpApprovalsService {
     const n = await nextErpSequence(tx, "approval");
     const row = await tx.approval.create({ data: { id: `apr-${pad(n)}`, ref: `APR-${pad(n)}`, entityType: input.entityType, entityId: input.entityId, entityRef: input.entityRef, action: input.action, requestedBy: actor.id, requestReason: reason } });
     await this.audit.record(tx, actor, { action: "approvals.request", entityType: "Approval", entityId: row.id, entityRef: row.ref, next: { action: input.action, entityRef: input.entityRef }, reason }, meta);
+    await this.notifications.emit(tx, actor, { level: "warning", title: `Approval requested — ${APPROVAL_ACTION_LABEL[input.action] ?? input.action}`, body: `${row.ref}: ${input.entityRef}. ${reason}`, href: "/approvals", audience: "approvals.decide" });
     return toApproval(row);
   }
 

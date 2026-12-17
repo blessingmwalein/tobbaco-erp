@@ -27,7 +27,9 @@ import type { RequestMeta } from "../../../common/decorators";
 import type { StaffPrincipal } from "../../../common/principal";
 import { PrismaService, type Tx } from "../../../database/prisma.service";
 import { AuditService } from "../../audit/audit.service";
+import { ErpNotificationsService } from "../notifications/erp-notifications.service";
 import { fail, failText, notFoundText } from "../common/erp-error";
+import { inSnapshotAudience } from "../common/snapshot-audience";
 import { nextErpSequence } from "../common/erp-sequence";
 import { assertSellingPoint } from "../common/selling-point";
 import { toDispatchNote, toShipmentExport } from "../erp-dto";
@@ -53,6 +55,7 @@ export class ErpDispatchService {
   constructor(
     @Inject(PrismaService) private readonly prisma: PrismaService,
     @Inject(AuditService) private readonly audit: AuditService,
+    @Inject(ErpNotificationsService) private readonly notifications: ErpNotificationsService,
     @Inject(ErpSettingsService) private readonly settings: ErpSettingsService,
   ) {}
 
@@ -93,11 +96,13 @@ export class ErpDispatchService {
   }
 
   // ── reads ─────────────────────────────────────────────────────────────
-  async snapshot(): Promise<ErpDispatchSnapshot> {
-    const [notes, exports] = await Promise.all([
-      this.prisma.floorDispatchNote.findMany({ orderBy: { createdAt: "desc" }, take: SNAPSHOT_ROWS, include: { bales: { select: { id: true } } } }),
-      this.prisma.shipmentExport.findMany({ orderBy: { generatedAt: "desc" }, take: SNAPSHOT_ROWS }),
-    ]);
+  async snapshot(actor: StaffPrincipal): Promise<ErpDispatchSnapshot> {
+    // Never refuses a signed-in user (the web waits for this before it opens); staff outside this step of the chain get nothing.
+    if (!inSnapshotAudience(actor, "dispatch")) return { dispatchNotes: [], shipmentExports: [] };
+    // The working window (ERP_FLOOR_WINDOW_DAYS): recent days plus every draft, however old; the shipment files of those notes.
+    const w = this.settings.workingWindow();
+    const notes = await this.prisma.floorDispatchNote.findMany({ where: { OR: [{ createdAt: { gte: w.fromInstant } }, { state: "DRAFT" }] }, orderBy: { createdAt: "desc" }, take: SNAPSHOT_ROWS, include: { bales: { select: { id: true } } } });
+    const exports = await this.prisma.shipmentExport.findMany({ where: { dispatchNoteId: { in: notes.map((n) => n.id) } }, orderBy: { generatedAt: "desc" } });
     return { dispatchNotes: notes.map((n) => toDispatchNote(n, n.bales.map((b) => b.id))), shipmentExports: exports.map(toShipmentExport) };
   }
 
@@ -204,6 +209,7 @@ export class ErpDispatchService {
 
       const posted = await tx.floorDispatchNote.update({ where: { id }, data: { state: "POSTED", dispatchDate: new Date(`${ctx.businessDate}T00:00:00.000Z`), postedBy: actor.id, postedAt: new Date() } });
       await this.audit.record(tx, actor, { action: "dispatch.post", entityType: "DispatchNote", entityId: id, entityRef: note.ref, previous: { state: "DRAFT" }, next: { state: "POSTED", totalBales: note.totalBales, totalMass: note.totalMass } }, meta);
+      await this.notifications.emit(tx, actor, { level: "success", title: `Dispatch note ${note.ref} posted`, body: `${note.totalBales} bales · ${note.totalMass} kg to ${note.warehouseCode}`, href: `/dispatch/${note.id}`, audience: "dispatch.view" });
       return this.dto(tx, posted);
     }, TX_OPTIONS);
   }

@@ -22,6 +22,8 @@ import type { StaffPrincipal } from "../../../common/principal";
 import { PrismaService, type Tx } from "../../../database/prisma.service";
 import { AuditService } from "../../audit/audit.service";
 import { fail, failText, notFoundText } from "../common/erp-error";
+import { inSnapshotAudience } from "../common/snapshot-audience";
+import { deliveryNoteOpenOrRecent } from "../common/working-window";
 import { requireActiveSaleDate } from "../common/sale-date";
 import { assertSellingPoint } from "../common/selling-point";
 import { toDeliveryNote, toTicketEvent } from "../erp-dto";
@@ -109,8 +111,11 @@ export class ErpTicketsService {
   // ── reads ─────────────────────────────────────────────────────────────
   async snapshot(actor: StaffPrincipal): Promise<ErpTicketsSnapshot> {
     const scope = actor.sellingPointIds.length > 0 ? { sellingPointId: { in: actor.sellingPointIds } } : {};
+    // The roll position is the caller's own, so it is always returned; the shared event log only to the floor chain.
+    const seesEvents = inSnapshotAudience(actor, "tickets");
+    const w = this.settings.workingWindow(); // recent days plus unfinished deliveries (ERP_FLOOR_WINDOW_DAYS)
     const [events, next] = await Promise.all([
-      this.prisma.ticketEvent.findMany({ where: { deliveryNote: scope }, orderBy: { at: "desc" }, take: SNAPSHOT_EVENTS }),
+      seesEvents ? this.prisma.ticketEvent.findMany({ where: { deliveryNote: { ...scope, ...deliveryNoteOpenOrRecent(w) } }, orderBy: { at: "desc" }, take: SNAPSHOT_EVENTS }) : [],
       this.prisma.userNextBarcode.findUnique({ where: { userId: actor.id } }),
     ]);
     return { ticketEvents: events.map(toTicketEvent), nextBarcode: next?.barcode ?? null };

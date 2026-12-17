@@ -34,8 +34,8 @@ const idParam = new ZodValidationPipe(z.string().trim().min(1).max(60));
 export class ErpReceivingController {
   constructor(@Inject(ErpReceivingService) private readonly receiving: ErpReceivingService) {}
 
+  /** Never refuses a signed-in user: the content is filtered by permission inside the service. */
   @Get("snapshot")
-  @RequireStaffPermission("receiving.view")
   snapshot(@CurrentStaff() staff: StaffPrincipal) {
     return this.receiving.snapshot(staff);
   }

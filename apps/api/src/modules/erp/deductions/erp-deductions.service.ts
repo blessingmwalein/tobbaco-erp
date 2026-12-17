@@ -25,7 +25,10 @@ import type { RequestMeta } from "../../../common/decorators";
 import type { StaffPrincipal } from "../../../common/principal";
 import { PrismaService, type Tx } from "../../../database/prisma.service";
 import { AuditService } from "../../audit/audit.service";
+import { ErpNotificationsService } from "../notifications/erp-notifications.service";
 import { fail, failText } from "../common/erp-error";
+import { inSnapshotAudience } from "../common/snapshot-audience";
+import { ErpSettingsService } from "../settings/erp-settings.service";
 import { nextErpSequence } from "../common/erp-sequence";
 import { assertSellingPoint } from "../common/selling-point";
 import { toDeduction, toGrowerCharge, toInternalInvoice, toMerchantLoan, toPayBatch } from "../erp-dto";
@@ -96,16 +99,22 @@ export class ErpDeductionsService {
   constructor(
     @Inject(PrismaService) private readonly prisma: PrismaService,
     @Inject(AuditService) private readonly audit: AuditService,
+    @Inject(ErpNotificationsService) private readonly notifications: ErpNotificationsService,
+    @Inject(ErpSettingsService) private readonly settings: ErpSettingsService,
   ) {}
 
   // ── reads ─────────────────────────────────────────────────────────────
   async snapshot(actor: StaffPrincipal): Promise<ErpDeductionsSnapshot> {
+    // Never refuses a signed-in user (the web waits for this before it opens); staff outside this step of the chain get nothing.
+    if (!inSnapshotAudience(actor, "deductions")) return { deductions: [], payBatches: [], internalInvoices: [], merchantLoans: [], growerCharges: [] };
     const scope = actor.sellingPointIds.length > 0 ? { sellingPointId: { in: actor.sellingPointIds } } : {};
+    // The working window (ERP_FLOOR_WINDOW_DAYS): recent days plus anything unfinished (an unprocessed sale, an open debt).
+    const w = this.settings.workingWindow();
     const [deductions, batches, invoices, loans, charges] = await Promise.all([
-      this.prisma.deduction.findMany({ where: { sale: scope }, orderBy: [{ createdAt: "desc" }, { sequence: "asc" }], take: SNAPSHOT_ROWS }),
-      this.prisma.payBatch.findMany({ where: scope, orderBy: { no: "desc" }, include: { sales: { select: { id: true } } } }),
-      this.prisma.internalInvoice.findMany({ orderBy: { createdAt: "desc" }, take: SNAPSHOT_ROWS }),
-      this.prisma.merchantLoan.findMany({ orderBy: { createdAt: "desc" }, take: SNAPSHOT_ROWS }),
+      this.prisma.deduction.findMany({ where: { sale: scope, OR: [{ sellingDate: { gte: w.fromDate } }, { sale: { status: { not: "PROCESSED" } } }] }, orderBy: [{ createdAt: "desc" }, { sequence: "asc" }], take: SNAPSHOT_ROWS }),
+      this.prisma.payBatch.findMany({ where: { ...scope, saleDate: { gte: w.fromDate } }, orderBy: { no: "desc" }, include: { sales: { select: { id: true } } } }),
+      this.prisma.internalInvoice.findMany({ where: { OR: [{ status: "OPEN" }, { createdAt: { gte: w.fromInstant } }] }, orderBy: { createdAt: "desc" }, take: SNAPSHOT_ROWS }),
+      this.prisma.merchantLoan.findMany({ where: { OR: [{ status: "OPEN" }, { createdAt: { gte: w.fromInstant } }] }, orderBy: { createdAt: "desc" }, take: SNAPSHOT_ROWS }),
       this.prisma.growerCharge.findMany({ orderBy: { order: "asc" }, include: { amounts: true } }),
     ]);
     return { deductions: deductions.map(toDeduction), payBatches: batches.map(toPayBatch), internalInvoices: invoices.map(toInternalInvoice), merchantLoans: loans.map(toMerchantLoan), growerCharges: charges.map(toGrowerCharge) };
@@ -169,7 +178,9 @@ export class ErpDeductionsService {
         processed.push({ saleId: sale.id, refNo: sale.refNo, growerNo: sale.growerNo, grossCents: plan.grossCents, lines: created, totalCents: plan.totalCents, netCents: plan.netCents, capped: plan.capped });
       }
       await this.audit.record(tx, actor, { action: "deductions.process", entityType: "PayBatch", entityId: String(payBatchNo), entityRef: String(payBatchNo), reason: `${processed.length} sale(s) processed` }, meta);
-      return { payBatchNo, saleDate, sales: processed, warnings, message: formatMessage("STOP_PROCESSING_COMPLETE", { sales: processed.length, batch: payBatchNo }) };
+      const message = formatMessage("STOP_PROCESSING_COMPLETE", { sales: processed.length, batch: payBatchNo });
+      await this.notifications.emit(tx, actor, { level: "success", title: "Stop order processing complete", body: message, href: `/finance/payments/${payBatchNo}`, audience: "payments.view", sellingPointId: sp.id });
+      return { payBatchNo, saleDate, sales: processed, warnings, message };
     }, TX_OPTIONS);
   }
 

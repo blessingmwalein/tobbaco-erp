@@ -22,8 +22,8 @@ const fileBody = new ZodValidationPipe(importFileSchema);
 export class ErpTimbController {
   constructor(@Inject(ErpTimbService) private readonly timb: ErpTimbService) {}
 
+  /** Any signed-in staff user: the web's hydration bridge needs it for everyone. What is IN it depends on the user's permissions (see the service). */
   @Get("snapshot")
-  @RequireStaffPermission("timb.view")
   snapshot(@CurrentStaff() staff: StaffPrincipal) {
     return this.timb.snapshot(staff);
   }

@@ -57,6 +57,12 @@ export const envSchema = z.object({
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/, "ERP_BUSINESS_DATE must be yyyy-mm-dd")
     .optional(),
+
+  /**
+   * How many business days (today included) of FINISHED work the internal ERP's floor lists show; unfinished work is always shown.
+   * See modules/erp/common/working-window.ts. Reports, sales sheets and dispatch detail are not limited by it.
+   */
+  ERP_FLOOR_WINDOW_DAYS: z.coerce.number().int().min(1).max(120).default(3),
 });
 
 export type Env = z.infer<typeof envSchema>;

@@ -5,7 +5,9 @@ import type { RequestMeta } from "../../../common/decorators";
 import type { StaffPrincipal } from "../../../common/principal";
 import { PrismaService, type Tx } from "../../../database/prisma.service";
 import { AuditService } from "../../audit/audit.service";
+import { ErpNotificationsService } from "../notifications/erp-notifications.service";
 import { fail, failText } from "../common/erp-error";
+import { inSnapshotAudience } from "../common/snapshot-audience";
 import { nextErpSequence } from "../common/erp-sequence";
 import { assertSellingPoint } from "../common/selling-point";
 import { dateColumn, toFloorScan, toFloorSummary, toPriceBatch, toSale } from "../erp-dto";
@@ -57,6 +59,7 @@ export class ErpFloorSummaryService {
   constructor(
     @Inject(PrismaService) private readonly prisma: PrismaService,
     @Inject(AuditService) private readonly audit: AuditService,
+    @Inject(ErpNotificationsService) private readonly notifications: ErpNotificationsService,
     @Inject(ErpSettingsService) private readonly settings: ErpSettingsService,
   ) {}
 
@@ -65,12 +68,16 @@ export class ErpFloorSummaryService {
 
   // ── reads ─────────────────────────────────────────────────────────────
   async snapshot(actor: StaffPrincipal): Promise<ErpFloorSummarySnapshot> {
+    // Never refuses a signed-in user (the web waits for this before it opens); staff outside this step of the chain get nothing.
+    if (!inSnapshotAudience(actor, "floorSummary")) return { floorSummaries: [], floorScans: [], sales: [], priceBatches: [] };
     const scope = this.scope(actor);
+    // The working window (ERP_FLOOR_WINDOW_DAYS): recent days plus anything unfinished, however old.
+    const w = this.settings.workingWindow();
     const [summaries, scans, sales, batches] = await Promise.all([
-      this.prisma.floorSummary.findMany({ where: scope, orderBy: [{ sellingDate: "desc" }, { id: "desc" }], take: SNAPSHOT_ROWS }),
+      this.prisma.floorSummary.findMany({ where: { ...scope, sellingDate: { gte: w.fromDate } }, orderBy: [{ sellingDate: "desc" }, { id: "desc" }], take: SNAPSHOT_ROWS }),
       this.prisma.floorScan.findMany({ orderBy: { at: "desc" }, take: SNAPSHOT_SCANS }),
-      this.prisma.sale.findMany({ where: scope, orderBy: [{ saleDate: "desc" }, { refNo: "desc" }], take: SNAPSHOT_ROWS }),
-      this.prisma.priceBatch.findMany({ where: scope, orderBy: [{ sellingDate: "desc" }, { refNo: "desc" }], take: SNAPSHOT_ROWS }),
+      this.prisma.sale.findMany({ where: { ...scope, OR: [{ saleDate: { gte: w.fromDate } }, { status: { not: "PROCESSED" } }, { released: false }] }, orderBy: [{ saleDate: "desc" }, { refNo: "desc" }], take: SNAPSHOT_ROWS }),
+      this.prisma.priceBatch.findMany({ where: { ...scope, OR: [{ sellingDate: { gte: w.fromDate } }, { status: "DRAFT" }] }, orderBy: [{ sellingDate: "desc" }, { refNo: "desc" }], take: SNAPSHOT_ROWS }),
     ]);
     return { floorSummaries: summaries.map(toFloorSummary), floorScans: scans.map(toFloorScan), sales: sales.map(toSale), priceBatches: batches.map(toPriceBatch) };
   }
@@ -167,6 +174,7 @@ export class ErpFloorSummaryService {
         data: { id: `fs-${pad(refNo, 4)}`, gdnId: note.id, growerNo: note.growerNo, sellingPointId: note.sellingPointId, sellingDate: note.sellingDate, season: note.season, district: grower?.district ?? 0, row: sum.lowestRow, groupFirst: sum.groupFirst, groupLast: sum.groupLast, totalBales: sum.totalBales, unbooked: sum.unbooked, isDemo: note.isDemo },
       });
       await this.audit.record(tx, actor, { action: "floor-summary.complete", entityType: "FloorSummary", entityId: summary.id, entityRef: note.docNo, next: { saleId, batchId, row: sum.lowestRow, totalBales: total }, reason: `Scanned ${scanned} of ${total}` }, meta);
+      await this.notifications.emit(tx, actor, { level: "success", title: `Floor summary complete — ${note.growerNo}`, body: `${note.docNo} is Laid. Draft sale #${refNo} and price batch ${batchRef} created.`, href: `/sales/${saleId}`, audience: "sales.view", sellingPointId: note.sellingPointId });
       return {
         outcome: "COMPLETE" as const,
         message: `${progress} — floor summary complete for ${note.growerNo}: ${note.docNo} is Laid, draft sale #${refNo} created`,

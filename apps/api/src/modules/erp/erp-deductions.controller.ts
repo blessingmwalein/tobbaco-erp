@@ -30,8 +30,8 @@ const codeParam = new ZodValidationPipe(z.string().trim().min(1).max(20));
 export class ErpDeductionsController {
   constructor(@Inject(ErpDeductionsService) private readonly deductions: ErpDeductionsService) {}
 
+  /** Never refuses a signed-in user: the content is filtered by permission inside the service. */
   @Get("snapshot")
-  @RequireStaffPermission("deductions.view")
   snapshot(@CurrentStaff() staff: StaffPrincipal) {
     return this.deductions.snapshot(staff);
   }

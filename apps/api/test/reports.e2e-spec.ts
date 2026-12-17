@@ -428,12 +428,14 @@ describeDb("reports (real HTTP + real database)", () => {
       expect(summary).toContain("only with differences");
       expect(summary.some((v) => v.includes("weighed bales"))).toBe(true); // the standing notes travel with the export
       const sheet = wb.getWorksheet("Purchase-Shipment-Received")!;
-      expect(sheet.rowCount).toBe(1 + 2 + 1); // header + A + B + totals
-      const a = sheet.getRow(2);
+      // the letterhead sits above the table; the last four rows are header + A + B + totals
+      const last = sheet.rowCount;
+      expect(last).toBeGreaterThan(1 + 2 + 1);
+      const a = sheet.getRow(last - 2);
       expect(a.getCell(4).value).toBe(10); // purchased bales as a NUMBER
       expect(a.getCell(5).value).toBe(960);
       expect(a.getCell(13).value).toBe(1);
-      expect(sheet.getRow(4).getCell(1).value).toBe("Total");
+      expect(sheet.getRow(last).getCell(1).value).toBe("Total");
     });
 
     it("exports EVERY matching row, not just one page of 100", async () => {

@@ -16,6 +16,7 @@ import { z } from "zod";
 import { CurrentStaff, ReqMeta, RequireStaffPermission, StaffOnly, type RequestMeta } from "../../common/decorators";
 import type { StaffPrincipal } from "../../common/principal";
 import { ZodValidationPipe } from "../../common/zod-validation.pipe";
+import { ErpDispatchReadsService } from "./dispatch/erp-dispatch-reads.service";
 import { ErpDispatchService } from "./dispatch/erp-dispatch.service";
 
 const idParam = new ZodValidationPipe(z.string().trim().min(1).max(80));
@@ -26,12 +27,29 @@ const idParam = new ZodValidationPipe(z.string().trim().min(1).max(80));
 @StaffOnly()
 @Controller("erp/dispatch")
 export class ErpDispatchController {
-  constructor(@Inject(ErpDispatchService) private readonly dispatch: ErpDispatchService) {}
+  constructor(
+    @Inject(ErpDispatchService) private readonly dispatch: ErpDispatchService,
+    @Inject(ErpDispatchReadsService) private readonly reads: ErpDispatchReadsService,
+  ) {}
 
+  /** Never refuses a signed-in user: the content is filtered by permission inside the service. */
   @Get("snapshot")
+  snapshot(@CurrentStaff() staff: StaffPrincipal) {
+    return this.dispatch.snapshot(staff);
+  }
+
+  /** Per-warehouse ready / dispatched counts and the bales still waiting on a sale release. */
+  @Get("hub")
   @RequireStaffPermission("dispatch.view")
-  snapshot() {
-    return this.dispatch.snapshot();
+  hub(@CurrentStaff() staff: StaffPrincipal) {
+    return this.reads.hub(staff);
+  }
+
+  /** One note with its bales, audit, shipment files and the ready tally for its destination. */
+  @Get("notes/:id/detail")
+  @RequireStaffPermission("dispatch.view")
+  detail(@CurrentStaff() staff: StaffPrincipal, @Param("id", idParam) id: string) {
+    return this.reads.detail(staff, id);
   }
 
   @Post("notes")

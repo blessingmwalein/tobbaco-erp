@@ -24,6 +24,7 @@ import type { RequestMeta } from "../../../common/decorators";
 import type { StaffPrincipal } from "../../../common/principal";
 import { PrismaService } from "../../../database/prisma.service";
 import { AuditService } from "../../audit/audit.service";
+import { ErpNotificationsService } from "../notifications/erp-notifications.service";
 import { fail, failText, notFoundText } from "../common/erp-error";
 import { nextErpSequence } from "../common/erp-sequence";
 import { mayWorkAt } from "../common/selling-point";
@@ -72,15 +73,23 @@ export class ErpTimbService {
   constructor(
     @Inject(PrismaService) private readonly prisma: PrismaService,
     @Inject(AuditService) private readonly audit: AuditService,
+    @Inject(ErpNotificationsService) private readonly notifications: ErpNotificationsService,
     @Inject(ErpSettingsService) private readonly settings: ErpSettingsService,
   ) {}
 
   // ── Reads ─────────────────────────────────────────────────────────────
+  /**
+   * What the web keeps in its store for every signed-in user (the hydration bridge needs it to open the app at all, so it never refuses).
+   * Bookings are needed by receiving and the floor, so they go to everyone (at their selling points). Import history is for the TIMB
+   * screens, and stop orders (money owed by growers) only for those who may see them: TIMB, deductions or payments.
+   */
   async snapshot(principal: StaffPrincipal): Promise<ErpTimbSnapshot> {
+    const seesImports = principal.permissions.has("timb.view");
+    const seesStopOrders = seesImports || principal.permissions.has("deductions.view") || principal.permissions.has("payments.view");
     const [jobs, bookings, stopOrders] = await Promise.all([
-      this.prisma.erpImportJob.findMany({ orderBy: { startedAt: "desc" }, take: 200, omit: { content: true } }),
+      seesImports ? this.prisma.erpImportJob.findMany({ orderBy: { startedAt: "desc" }, take: 200, omit: { content: true } }) : [],
       this.prisma.growerBooking.findMany({ orderBy: [{ sellDate: "desc" }, { bookedId: "asc" }], take: SNAPSHOT_LIMIT, include: { grower: { select: { firstName: true, surname: true } } } }),
-      this.prisma.stopOrder.findMany({ orderBy: [{ fileDate: "desc" }, { stopOrderNo: "asc" }], take: SNAPSHOT_LIMIT }),
+      seesStopOrders ? this.prisma.stopOrder.findMany({ orderBy: [{ fileDate: "desc" }, { stopOrderNo: "asc" }], take: SNAPSHOT_LIMIT }) : [],
     ]);
     return {
       importJobs: jobs.map((j) => toImportJob(j)),
@@ -123,6 +132,7 @@ export class ErpTimbService {
         const rowErrors: ImportRowError[] = [{ row: 0, value: input.filename.slice(0, 100), message }];
         const job = await tx.erpImportJob.create({ data: { ...base, status: "FAILED", created: 0, updated: 0, errorCount: 1, rowErrors: rowErrors as unknown as Prisma.InputJsonValue, resultMessage: message } });
         await this.audit.record(tx, actor, { action: actionOf(input.type), entityType: "ImportJob", entityId: job.id, entityRef: input.filename, reason: message, next: { status: "FAILED", ref } }, meta);
+        await this.notifications.emit(tx, actor, { level: "error", title: `Import failed: ${input.filename}`, body: message, href: `/timb/imports/${job.id}`, audience: "timb.view" });
         return { ok: false, job: toImportJob(job), message };
       }
 
@@ -138,6 +148,13 @@ export class ErpTimbService {
         { action: actionOf(input.type), entityType: "ImportJob", entityId: job.id, entityRef: input.filename, reason: message, next: { ref, status: job.status, created: preview.wouldCreate, updated: preview.wouldUpdate, errors, ...applied } },
         meta,
       );
+      await this.notifications.emit(tx, actor, {
+        level: errors > 0 ? "warning" : "success",
+        title: errors > 0 ? `Import complete with errors: ${input.filename}` : `Import complete: ${input.filename}`,
+        body: message,
+        href: `/timb/imports/${job.id}`,
+        audience: "timb.view",
+      });
       return { ok: true, job: toImportJob(job), message };
     }, TX_OPTIONS);
   }
