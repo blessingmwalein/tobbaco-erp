@@ -59,3 +59,28 @@ Sources: brief Part 11; Manuals 03, 04, 05, 06, 07, 08, 09.
 - Reference-data actions keep entity-specific names (not the looser reference-data.create/update above); entityType tells them apart.
 - Sensitive values are masked: the bank debit account appears as its last four characters only.
 - The ERP audit view (/api/v1/erp/audit, permission audit.view) lists staff activity; rows that belong to a buyer company are not shown there.
+
+## As built (2026-12-16) — action keys the internal ERP actually writes
+
+The table at the top is the original plan; these are the keys in the code (`grep 'action: "' apps/api/src/modules/erp`). Every one is written in the SAME transaction as the change it records, so an entry exists if and only if the change was committed. Reads are not audited, with one exception: exporting a report.
+
+| Module | Action keys written |
+|---|---|
+| sale days and set-up | `sale-date.create`, `start-of-day.post` (and the activate / deactivate actions of a sale date) |
+| TIMB | `timb.import-grower-booking`, `timb.import-stop-order`, `timb.import-grower-register`, `timb.import-creditor-register` (a refused file is recorded as a FAILED job with the reason) |
+| registers | `growers.add-bank`, `growers.edit-bank`, `growers.remove-bank`, `buyers.create`, `buyers.edit` |
+| receiving | `receiving.create-transporter-note`, `receiving.update-transporter-note`, `receiving.add-grower`, `receiving.remove-grower`, `receiving.complete-transporter-note`, `receiving.capture-bale`, `receiving.complete-delivery`, `receiving.eject-bale` |
+| tickets | `tickets.set-start-barcode`, `tickets.use-next-barcode`, `tickets.interrupted`, `tickets.confirm`, `tickets.reverse-printing`, `tickets.split-sale-note` |
+| floor summary | `floor-summary.toggle-scanning`, `floor-summary.complete` |
+| capture and batches | `batch.set-price`, `batch.post` (and the per-field capture actions) |
+| sales and approvals | `sales.balance`, `sales.release`, `sales.reverse`, `sale.reverse`, `sales.process`, `approvals.request`, `approvals.cancel` (and the decision actions), `flow-disk.generate` (entity `FlowDisk`, id `<selling point>:<sale date>:<buyer>`; records the file's SHA-256, bale count, kg and USD value) |
+| deductions | `deductions.process`, `grower-charge.update`, `internal-invoice.create`, `merchant-loan.create` |
+| payments | `payments.generate-schedule`, `payments.export`, `payments.cloudpay-mock`, `payments.confirm-payment`, `payments.record-failure` |
+| dispatch | `dispatch.create`, `dispatch.scan`, `dispatch.remove-bale`, `dispatch.loading-done`, `dispatch.post`, `dispatch.cancel`, `dispatch.reset`, `dispatch.generate-shipment-file` |
+| reports | `report.export` (entity `Report`; the window, filters, row count and format are in the new value) |
+| admin | as listed under "As built (2026-11-25)" |
+
+- **Not audited on purpose:** the bell (`erp_notifications`). A notification is written in the transaction of an action that is already audited, and reading one changes nothing of record.
+- **Never in an entry:** passwords, tokens, activation and reset links, full bank account numbers (masked to the last four), the CloudPay key.
+- **Append-only:** a database trigger refuses UPDATE and DELETE on the log.
+- **Window:** the report catalogue's "User activity" report reads this log; it counts a timestamp on the Harare calendar day.

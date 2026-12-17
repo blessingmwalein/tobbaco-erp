@@ -33,6 +33,7 @@ Role codes: **SA** System Administrator · **SUP** Supervisor · **TIMB** TIMB C
 6. **Sales sheets:** M08 says "Data processing prints grower sales sheets"; the brief says Accounts generates them. Both hold `payments.sales-sheet`.
 7. **Dispatch post:** brief gives the clerk "submit dispatch notes"; M09 says the clerk posts. DSP and DSUP hold `dispatch.post`.
 8. **Sale release:** who releases a sale is unstated (UQ-03); `sales.release` defaults to DPS (F).
+   **Flow Disk:** who generates the file handed to a buyer is unstated (UQ-52); `sales.flow-disk` defaults to DPS (F) and can be granted to any role.
 9. **Approvals:** M07 references "Pending Approvals" without describing the workflow; `approvals.*` keys are proposed (P).
 
 ## 3. Permission keys and default grants
@@ -93,6 +94,7 @@ Role codes: **SA** System Administrator · **SUP** Supervisor · **TIMB** TIMB C
 | sales.reverse |   |   |   |   |   |   |   |   | ● |   |   |   |
 | sales.approve |   | ● |   |   |   |   |   |   | ● |   |   |   |
 | sales.release (F) |   |   |   |   |   |   |   |   | ● |   |   |   |
+| sales.flow-disk (F) |   |   |   |   |   |   |   |   | ● |   |   |   |
 | approvals.view (P) | ● | ● |   |   | ● |   |   |   | ● |   |   | ● |
 | approvals.request (P) |   |   |   |   | ● |   |   |   | ● | ● |   | ● |
 | approvals.decide (P) |   | ● |   |   |   |   |   |   | ● |   |   |   |
