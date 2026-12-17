@@ -15,12 +15,29 @@ import {
   SheetTitle,
   SheetTrigger,
 } from "@tobacco/ui";
+import { ERP_API_MODULES, ERP_MODULES } from "@/erp/config";
 import { breadcrumbsFor } from "@/lib/breadcrumbs";
 import { useUi } from "@/lib/ui-store";
 import { Brand } from "./brand";
 import { NotificationCenter } from "./notification-center";
 import { SaleDayCard, SidebarNav } from "./sidebar";
 import { UserMenu } from "./user-menu";
+
+/** What the header says about the data source: nothing once every module runs on the real API (NEXT_PUBLIC_ERP_API_MODULES). */
+function DataSourceBadge() {
+  const onMock = ERP_MODULES.filter((m) => !ERP_API_MODULES.has(m));
+  if (onMock.length === 0) return null;
+  const partly = ERP_API_MODULES.size > 0;
+  return (
+    <Badge
+      tone="warning"
+      className="hidden xl:inline-flex"
+      title={partly ? `Still on mock data: ${onMock.join(", ")}` : "Local mock data — no backend, bank, scale, scanner or printer"}
+    >
+      {partly ? "Partly mock data" : "Demo · mock data"}
+    </Badge>
+  );
+}
 
 export function Topbar() {
   const pathname = usePathname();
@@ -73,9 +90,7 @@ export function Topbar() {
         <Button variant="ghost" size="icon" className="md:hidden" onClick={() => setSearchOpen(true)} aria-label="Search">
           <Search />
         </Button>
-        <Badge tone="warning" className="hidden xl:inline-flex" title="Local mock data — no backend, bank, scale, scanner or printer">
-          Demo · mock data
-        </Badge>
+        <DataSourceBadge />
         <NotificationCenter />
         <UserMenu />
       </div>
